@@ -1,0 +1,191 @@
+import json
+import threading
+from pathlib import Path
+
+import pytest
+from PIL import Image, ImageDraw, ImageFont
+
+from localsort import privacy
+from localsort.model import Prediction
+from localsort.ocr import available, get_reader, normalize, snippet
+from localsort.organizer import Index, SortOptions, review_image, sort_images, trash_image
+from localsort.review_server import ReviewApp, start_server
+
+from test_review import req
+
+needs_ocr = pytest.mark.skipif(not available(), reason="rapidocr-onnxruntime not installed")
+
+
+def text_image(lines, size=(900, 420)):
+    im = Image.new("RGB", size, "white")
+    d = ImageDraw.Draw(im)
+    font = ImageFont.load_default(size=44)
+    for i, line in enumerate(lines):
+        d.text((40, 40 + i * 80), line, fill="black", font=font)
+    return im
+
+
+class ByNameClassifier:
+    """'doc*' files are Documents, everything else People."""
+
+    def __init__(self):
+        self.names = []
+
+    def classify(self, images):
+        return [
+            Prediction("Documents" if Path(im.filename).name.startswith("doc") else "People",
+                       0.9, {})
+            for im in images
+        ]
+
+
+# ------------------------------------------------------------------ text helpers
+def test_normalize_ignores_case_accents_punctuation_and_spaces():
+    assert normalize("Grocery Mart! Café – 9:41…") == "grocerymartcafe941"
+    assert normalize("東京 Straße") == "東京straße"
+
+
+def test_snippet_finds_match_even_when_ocr_dropped_spaces():
+    text = "GROCERYMART\nMilk 2.49\nTOTAL 16.90"
+    s = snippet(text, [normalize("grocery mart")])
+    assert s == {"before": "", "match": "GROCERYMART", "after": " Milk 2.49 TOTAL 16.90"}
+    s = snippet(text, [normalize("16.90")])
+    assert s["match"] == "16.90" and s["before"].endswith("TOTAL ")
+    assert snippet(text, ["nothing"]) is None
+
+
+# ------------------------------------------------------------------ index search
+@pytest.fixture
+def library(tmp_path):
+    src = tmp_path / "inbox"
+    src.mkdir()
+    for name, color in [("doc_receipt.png", "white"), ("doc_letter.png", "ivory"),
+                        ("holiday.png", "orange")]:
+        Image.new("RGB", (64, 64), color).save(src / name)
+    dest = tmp_path / "sorted"
+    sort_images(src, dest, ByNameClassifier(), SortOptions(ocr=False))
+    index = Index(dest)
+    ids = {Path(r["dest"]).name: r["id"] for r in index.list_images()}
+    index.set_text(ids["doc_receipt.png"], "GROCERYMART\nMilk 2.49\nTOTAL 16.90\nMilk")
+    index.set_text(ids["doc_letter.png"], "Dear tenant,\nyour rent of 900 is due.\nGrocery list: milk")
+    index.commit()
+    return dest, index, ids
+
+
+def test_search_matches_all_words_ignoring_spaces(library):
+    dest, index, ids = library
+    names = lambda q: [Path(r["dest"]).name for r, _ in index.search(q)]
+    assert names("grocery mart") == ["doc_receipt.png"]  # 'GROCERYMART' despite the space
+    assert set(names("grocery")) == {"doc_receipt.png", "doc_letter.png"}
+    assert names("milk total") == ["doc_receipt.png"]  # every word must match
+    assert names("milk")[0] == "doc_receipt.png"  # two mentions rank higher
+    assert names("holiday") == ["holiday.png"]  # file names count too
+    assert names("documents rent") == ["doc_letter.png"]  # and folder names
+    assert names("!!!") == [] and names("zebra") == []
+
+
+def test_trashed_photos_are_not_found(library):
+    dest, index, ids = library
+    trash_image(dest, index, ids["doc_receipt.png"])
+    assert [Path(r["dest"]).name for r, _ in index.search("grocery")] == ["doc_letter.png"]
+
+
+# ------------------------------------------------------------------ real OCR
+@needs_ocr
+def test_ocr_reads_text_with_network_blocked():
+    privacy.enable_offline_mode()
+    try:
+        text = get_reader().read(text_image(["INVOICE 4821", "TOTAL 99.50"]))
+    finally:
+        privacy.disable_offline_mode()
+    assert "4821" in text and "99.50" in text
+    assert text.index("4821") < text.index("99.50")  # reading order kept
+    assert get_reader().read(Image.new("RGB", (300, 300), "orange")) == ""
+
+
+@needs_ocr
+def test_sorting_reads_documents_and_makes_them_searchable(tmp_path):
+    src = tmp_path / "inbox"
+    src.mkdir()
+    text_image(["INVOICE 4821", "TOTAL 99.50"]).save(src / "doc_invoice.png")
+    text_image(["BIRTHDAY PARTY"]).save(src / "party.png")  # People: not read by default
+    dest = tmp_path / "sorted"
+    run = sort_images(src, dest, ByNameClassifier(), SortOptions())
+    got = {r.source.name: r.text_chars for r in run.results}
+    assert got["doc_invoice.png"] > 0 and got["party.png"] == 0
+    index = Index(dest)
+    assert [Path(r["dest"]).name for r, _ in index.search("invoice 4821")] == ["doc_invoice.png"]
+    assert index.search("birthday") == []
+    # --ocr-all reads every photo
+    dest2 = tmp_path / "sorted2"
+    sort_images(src, dest2, ByNameClassifier(), SortOptions(ocr_all=True))
+    assert len(Index(dest2).search("birthday party")) == 1
+
+
+# ------------------------------------------------------------------ server
+@pytest.fixture
+def server(library):
+    dest, index, ids = library
+    app = ReviewApp(dest, ["People", "Documents"])
+    srv, _ = start_server(app)
+    threading.Thread(target=srv.serve_forever, daemon=True).start()
+    yield app, srv.server_address[1], app.token, ids
+    srv.shutdown()
+    srv.server_close()
+
+
+def test_search_and_text_endpoints(server):
+    app, port, token, ids = server
+    status, _, data = req(port, "GET", f"/{token}/api/search?q=grocery%20mart")
+    res = json.loads(data)
+    assert status == 200 and [i["name"] for i in res["images"]] == ["doc_receipt.png"]
+    assert res["images"][0]["snippet"]["match"] == "GROCERYMART"
+    assert res["images"][0]["has_text"] is True
+    text = json.loads(req(port, "GET", f"/{token}/api/images/{ids['doc_receipt.png']}/text")[2])
+    assert text["text"].startswith("GROCERYMART")
+    assert req(port, "GET", f"/{token}/api/images/99999/text")[0] == 404
+    assert req(port, "GET", f"/wrong/api/search?q=milk")[0] == 404  # still needs the secret link
+
+
+@needs_ocr
+def test_filing_a_photo_under_documents_reads_its_text(tmp_path):
+    src = tmp_path / "inbox"
+    src.mkdir()
+    text_image(["PASSPORT 77812"]).save(src / "scan.png")
+    dest = tmp_path / "sorted"
+    sort_images(src, dest, ByNameClassifier(), SortOptions())  # People: not read
+    index = Index(dest)
+    image_id = index.list_images()[0]["id"]
+    assert index.search("77812") == []
+    app = ReviewApp(dest, ["People", "Documents"])
+    app.review(image_id, "Documents")
+    assert len(app.index.search("passport 77812")) == 1
+
+
+class FoodGuessClassifier:
+    """Like the real model on a receipt: Food first, Documents second."""
+
+    def classify(self, images):
+        return [Prediction("Food", 0.61, {"Food": 0.61, "Documents": 0.28, "Screenshots": 0.07})
+                for _ in images]
+
+
+@needs_ocr
+def test_mostly_text_photo_is_filed_as_document(tmp_path):
+    src = tmp_path / "inbox"
+    src.mkdir()
+    text_image(["FRESH MARKET", "Bananas 1.20", "Coffee 9.40", "TOTAL 16.45"],
+               size=(900, 400)).save(src / "receipt.png")
+    Image.new("RGB", (400, 300), "brown").save(src / "cake.png")  # no text
+    text_image(["CAFE"], size=(400, 200)).save(src / "sign.png")  # a little text
+    dest = tmp_path / "sorted"
+    run = sort_images(src, dest, FoodGuessClassifier(), SortOptions())
+    got = {r.source.name: (r.category, r.filed_by_text) for r in run.results}
+    assert got["receipt.png"] == ("Documents", True)
+    assert got["cake.png"] == ("Food", False)
+    assert got["sign.png"] == ("Food", False)  # one word isn't a document
+    assert len(Index(dest).search("fresh market")) == 1
+    # A dry run previews the same decision without changing anything.
+    preview = sort_images(src, tmp_path / "preview", FoodGuessClassifier(), SortOptions(dry_run=True))
+    assert {r.source.name: r.category for r in preview.results}["receipt.png"] == "Documents"
+    assert not (tmp_path / "preview").exists()

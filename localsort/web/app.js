@@ -3,12 +3,14 @@
 // (same origin, enforced by the page's Content-Security-Policy).
 
 const REVIEW_VIEWS = ["todo", "all", "category"];
+const TILE_VIEWS = ["blurry", "trash", "search"];
 const state = {
   view: "todo", // todo | all | category | duplicates | blurry | trash
   category: null,
   summary: null,
   images: [],
   groups: [],
+  query: "",
   active: 0,
 };
 const UNSURE_LABEL = "Unsure";
@@ -101,6 +103,13 @@ function viewText() {
         + `Removing the extras frees ${bytes(d.reclaimable)}. Removed photos go to the Trash, where you can restore them.`
       : "Copies and near-identical shots will show up here."];
   }
+  if (state.view === "search") {
+    const n = state.images.length;
+    return [`Search: ${state.query}`, n
+      ? `${n} photo${n > 1 ? "s" : ""} with this in their text, file name or folder.`
+      : "Nothing found. Only documents, screenshots and unsure photos are read automatically; "
+        + "run localsort ocr --all to read every photo."];
+  }
   if (state.view === "blurry") {
     return ["Blurry", "Photos that look out of focus or shaky, blurriest first. Keep the ones you like."];
   }
@@ -132,6 +141,10 @@ function card(img, i) {
     badges.push(el("span", { class: "badge ok", text: `Moved from ${label(img.corrected_from)}` }));
   } else if (img.reviewed) badges.push(el("span", { class: "badge ok", text: "Reviewed" }));
   if (img.learned) badges.push(el("span", { class: "badge ok", text: "Learned from you" }));
+  if (img.filed_by_text && !img.reviewed) {
+    badges.push(el("span", { class: "badge ok", text: "Filed by its text",
+      title: "Mostly text (like a receipt or letter), so it was filed here even though the picture looked like something else." }));
+  }
   if (img.sensitive) badges.push(el("span", { class: "badge warn", text: "Sensitive" }));
   if (img.missing) badges.push(el("span", { class: "badge warn", text: "File missing" }));
 
@@ -183,7 +196,7 @@ function card(img, i) {
       el("span", { class: "pct", text: pct(img.confidence) })),
     badges.length ? el("div", { class: "badges" }, badges) : null,
     el("div", { class: "chips" }, chips),
-    el("div", { class: "actions" }, select, confirmBtn)));
+    el("div", { class: "actions" }, select, textButton(img), confirmBtn)));
 }
 
 function renderGrid() {
@@ -198,7 +211,7 @@ function renderGrid() {
     $("empty").hidden = state.groups.length > 0;
     return;
   }
-  if (state.view === "blurry" || state.view === "trash") {
+  if (TILE_VIEWS.includes(state.view)) {
     $("grid").replaceChildren(...state.images.map(cleanupTile));
     $("empty").hidden = state.images.length > 0;
     return;
@@ -225,6 +238,34 @@ function photoFacts(img) {
   return facts.join(" · ");
 }
 
+function snippetNode(snip) {
+  if (!snip) return null;
+  // Plain text pieces; the match is wrapped in <mark>. No HTML from the photo is ever parsed.
+  return el("p", { class: "snippet" }, snip.before, el("mark", { text: snip.match }), snip.after);
+}
+
+function textButton(img) {
+  if (!img.has_text) return null;
+  return el("button", { class: "btn ghost", title: "Show the text read from this photo",
+    onclick: (e) => { e.stopPropagation(); showText(img); } }, "Text");
+}
+
+async function showText(img) {
+  try {
+    const { text } = await api(`api/images/${img.id}/text`);
+    $("textbox-name").textContent = img.name;
+    $("textbox-text").textContent = text || "(no text found)";
+    $("textbox").showModal();
+  } catch (e) { toast(e.message, true); }
+}
+
+$("textbox-copy").addEventListener("click", async () => {
+  try {
+    await navigator.clipboard.writeText($("textbox-text").textContent);
+    toast("Copied");
+  } catch { toast("Couldn't copy. Select the text and copy it instead.", true); }
+});
+
 function tile(img, { badges = [], actions = [], className = "" } = {}) {
   return el("article", { class: `tile ${className}`, "data-id": img.id },
     el("button", { class: "thumb", "aria-label": `Enlarge ${img.name}`, onclick: () => enlarge(img) },
@@ -235,6 +276,7 @@ function tile(img, { badges = [], actions = [], className = "" } = {}) {
       el("div", { class: "meta", title: img.folder, text: img.folder }),
       el("div", { class: "meta", text: photoFacts(img) }),
       badges.length ? el("div", { class: "badges" }, badges) : null,
+      snippetNode(img.snippet),
       actions.length ? el("div", { class: "actions" }, actions) : null));
 }
 
@@ -305,6 +347,11 @@ async function act(img, action, message) {
 }
 
 function cleanupTile(img) {
+  if (state.view === "search") {
+    const badges = [el("span", { class: "badge", text: label(img.category) })];
+    if (img.sensitive) badges.push(el("span", { class: "badge warn", text: "Sensitive" }));
+    return tile(img, { badges, actions: [textButton(img)].filter(Boolean) });
+  }
   if (state.view === "trash") {
     return tile(img, {
       actions: [el("button", { class: "btn primary", onclick: () => act(img, "restore", "Restored") }, "Restore")],
@@ -322,7 +369,9 @@ function cleanupTile(img) {
 // ---------------------------------------------------------------- actions
 async function load() {
   if (!REVIEW_VIEWS.includes(state.view)) {
-    const [summary, data] = await Promise.all([api("api/summary"), api(`api/${state.view}`)]);
+    const path = state.view === "search"
+      ? `api/search?q=${encodeURIComponent(state.query)}` : `api/${state.view}`;
+    const [summary, data] = await Promise.all([api("api/summary"), api(path)]);
     state.summary = summary;
     state.groups = data.groups || [];
     state.images = data.images || [];
@@ -430,6 +479,20 @@ document.addEventListener("keydown", (e) => {
 });
 
 for (const v of ["todo", "all", "duplicates", "blurry", "trash"]) {
-  $(`nav-${v}`).addEventListener("click", () => setView(v));
+  $(`nav-${v}`).addEventListener("click", () => { $("search-input").value = ""; setView(v); });
 }
+$("search-form").addEventListener("submit", (e) => {
+  e.preventDefault();
+  const q = $("search-input").value.trim();
+  if (!q) return;
+  state.query = q;
+  setView("search");
+});
+document.addEventListener("keydown", (e) => {
+  const tag = (e.target.tagName || "").toLowerCase();
+  if (e.key === "/" && tag !== "input" && !document.querySelector("dialog[open]")) {
+    e.preventDefault();
+    $("search-input").focus();
+  }
+});
 load().catch((e) => toast(e.message, true));

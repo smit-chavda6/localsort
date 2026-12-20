@@ -57,7 +57,28 @@ button { font: inherit; color: inherit; cursor: pointer; }
   background: var(--accent-soft); color: var(--accent); font-size: 12.5px; font-weight: 550;
 }
 .privacy svg { width: 13px; height: 13px; fill: currentColor; }
-.progress { margin-left: auto; color: var(--muted); font-variant-numeric: tabular-nums; }
+.search { margin-left: auto; flex: 0 1 320px; }
+.search input {
+  width: 100%; padding: 6px 10px; border: 1px solid var(--line); border-radius: 8px;
+  background: var(--bg); color: var(--text); font: inherit;
+}
+.visually-hidden { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }
+.snippet {
+  margin: 0; font-size: 12.5px; line-height: 1.5; color: var(--muted);
+  display: -webkit-box; -webkit-line-clamp: 3; -webkit-box-orient: vertical; overflow: hidden;
+}
+.snippet mark { background: var(--warn-soft); color: var(--text); border-radius: 3px; padding: 0 2px; font-weight: 600; }
+.textbox { width: min(640px, 92vw); }
+.textbox-head { display: flex; gap: 8px; align-items: baseline; margin-bottom: 8px; }
+.textbox-head .muted { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.textbox pre {
+  max-height: 55vh; overflow: auto; margin: 0; padding: 12px; border-radius: 8px;
+  background: var(--bg); border: 1px solid var(--line);
+  font: 13px/1.5 ui-monospace, SFMono-Regular, Menlo, monospace; white-space: pre-wrap; user-select: text;
+}
+.textbox .row { display: flex; justify-content: flex-end; gap: 8px; margin-top: 12px; }
+.small { font-size: 12px; margin: 8px 0 0; }
+.progress { margin-left: 12px; color: var(--muted); font-variant-numeric: tabular-nums; }
 
 /* Layout */
 .layout { display: grid; grid-template-columns: 220px 1fr; min-height: calc(100% - 49px); }
@@ -174,13 +195,14 @@ dialog::backdrop { background: rgba(0, 0, 0, .6); }
 .toast.error { background: var(--bad); color: #fff; }
 
 @media (max-width: 720px) {
-  .layout { grid-template-columns: 1fr; }
+  .layout { grid-template-columns: 1fr; align-content: start; }
   .side { display: flex; gap: 6px; overflow-x: auto; border-right: 0; border-bottom: 1px solid var(--line); padding: 8px; }
   .side-label { display: none; }
   #nav-cats { display: contents; }
   .nav { width: auto; white-space: nowrap; gap: 8px; }
   .top { flex-wrap: wrap; gap: 6px 12px; }
   .privacy { order: 3; }
+  .search { order: 4; flex: 1 1 100%; margin-left: 0; }
   .keys { display: none; }
   .tiles { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; }
   .group { padding: 10px; }

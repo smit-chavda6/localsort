@@ -22,6 +22,7 @@ Sorted/
 | You can check it yourself | `localsort privacy-check` tries to reach the internet with the guard on and shows that every attempt is blocked. |
 | No tracking | No analytics, telemetry or crash reporting. ML-library telemetry is switched off too. |
 | Results stay with your photos | Tags, confidence scores and your review choices live in a SQLite file inside your destination folder (`Sorted/.localsort/index.sqlite`). It also stores each photo's AI fingerprint (512 numbers used for learning), which can't be turned back into the photo. |
+| Text read from photos stays local | OCR runs on your computer with its built-in models; the text is kept only in the local index. |
 | The review screen is private too | It runs on `127.0.0.1` behind a secret link, loads nothing from the internet, and refuses requests from other websites. |
 | The model can't be swapped | Model files are pinned to an exact version and SHA-256 checksum; a changed file is refused. |
 
@@ -104,6 +105,38 @@ never written to disk.
 Options: `--no-browser` prints the link instead of opening it; `--port 8765`
 uses a fixed port.
 
+## Read and search text in photos (OCR)
+
+LocalSort reads the text in documents, receipts, letters, tickets and
+screenshots, **on your computer**, so you can find them later:
+
+```bash
+localsort search ~/Pictures/Sorted rent april
+```
+
+Or type in the search box at the top of the review screen (press <kbd>/</kbd>).
+Results show where the words appear, highlighted. The **Text** button on a
+photo shows everything that was read, with a **Copy** button.
+
+- **What gets read:** while sorting, photos in Documents and Screenshots,
+  unsure photos, and any photo the AI thinks *might* be a document. To read
+  every photo (slower), sort with `--ocr-all` or run
+  `localsort ocr ~/Pictures/Sorted --all`.
+- **Receipts don't end up in Food.** A photo that turns out to be mostly text
+  (at least 4 lines) is filed under Documents or Screenshots, even if the
+  picture looked like something else. A sign or slogan in a holiday photo
+  doesn't count. The review screen marks these "Filed by its text", and your
+  own corrections always win.
+- **Forgiving search:** case, accents, punctuation and spaces are ignored, so
+  `grocery mart` finds "GROCERYMART". All words must appear somewhere in the
+  photo's text, file name or folder.
+- **Private:** the OCR engine ([RapidOCR](https://github.com/RapidAI/RapidOCR),
+  Apache-2.0) ships with its models inside the package, so nothing is
+  downloaded, and it runs with the network blocked. The text is stored only in
+  your library's local index. Text from IDs, tickets and bank cards is
+  sensitive: it never leaves that file. To skip reading text, sort with
+  `--no-ocr`.
+
 ## Clean up: duplicates, blurry photos, trash
 
 The review screen has a **Clean up** section:
@@ -183,7 +216,7 @@ python -m pytest -q
 
 Built so far: auto-categorization, smart folders, local-only mode, review
 screen that learns from corrections, duplicate and blur detection with a
-recoverable trash. Next, in order: on-device
-OCR for documents, keyword search over tags, watch folders, a locked folder for
+recoverable trash, on-device OCR with text search. Next, in order: search by
+what's in the picture ("red car", "sunset"), watch folders, a locked folder for
 sensitive images, and on-device face grouping. A cloud mode, if ever added,
 will be opt-in per folder and off by default.

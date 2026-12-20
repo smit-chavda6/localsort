@@ -15,6 +15,10 @@
     <svg viewBox="0 0 16 16" aria-hidden="true"><path d="M4.5 7V5a3.5 3.5 0 0 1 7 0v2h.5a1 1 0 0 1 1 1v6a1 1 0 0 1-1 1H4a1 1 0 0 1-1-1V8a1 1 0 0 1 1-1h.5Zm1.5 0h4V5a2 2 0 1 0-4 0v2Z"/></svg>
     Offline · your photos stay on this computer
   </div>
+  <form class="search" id="search-form" role="search">
+    <label class="visually-hidden" for="search-input">Search photos by the text in them</label>
+    <input id="search-input" type="search" placeholder="Search text in photos…  ( / )" autocomplete="off" maxlength="200">
+  </form>
   <div class="progress" id="progress" aria-live="polite"></div>
 </header>
 
@@ -58,6 +62,19 @@
       <button class="btn ghost" value="cancel" formnovalidate>Cancel</button>
       <button class="btn primary" value="ok">Move here</button>
     </div>
+  </form>
+</dialog>
+
+<dialog id="textbox" class="textbox" aria-labelledby="textbox-title">
+  <div class="textbox-head">
+    <strong id="textbox-title">Text in photo</strong>
+    <span class="muted" id="textbox-name"></span>
+  </div>
+  <pre id="textbox-text"></pre>
+  <p class="muted small">Read on this computer. Kept only in your library's local index.</p>
+  <form method="dialog" class="row">
+    <button class="btn" type="button" id="textbox-copy">Copy text</button>
+    <button class="btn primary">Close</button>
   </form>
 </dialog>
 

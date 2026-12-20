@@ -30,6 +30,7 @@ from .duplicates import DEFAULT_SIMILARITY, find_groups, reclaimable_bytes
 from .organizer import (
     REVIEW_FOLDER, Index, _is_within, mark_sharp, restore_image, review_image, trash_image,
 )
+from .ocr import OCR_CATEGORIES, get_reader, snippet
 from .quality import DEFAULT_BLUR_THRESHOLD
 
 WEB_FILES = {"": "index.html", "app.js": "app.js", "app.css": "app.css"}
@@ -194,7 +195,39 @@ class ReviewApp:
             "blurry": (item.get("sharpness") is not None and not item.get("blur_ok")
                        and item["sharpness"] < self.blur_threshold),
             "trashed": item.get("action") == "trashed",
+            "has_text": item.get("has_text", False),
+            "filed_by_text": item.get("filed_by_text", False),
         }
+
+    def search(self, query: str) -> list[dict]:
+        with self.lock:
+            results = self.index.search(query)
+            out = []
+            for item, words in results:
+                pub = self._public(item)
+                pub["snippet"] = snippet(self.index.text(item["id"]) or "", words)
+                out.append(pub)
+        return out
+
+    def text(self, image_id: int) -> str | None:
+        with self.lock:
+            if self.index.get(image_id) is None:
+                return None
+            return self.index.text(image_id) or ""
+
+    def _read_text_if_needed(self, item: dict) -> None:
+        """A photo you just filed under Documents/Screenshots gets its text read."""
+        if item["ocr_done"] or item["category"] not in OCR_CATEGORIES:
+            return
+        reader = get_reader()
+        if reader is None:
+            return
+        try:
+            with Image.open(item["dest"]) as im:
+                self.index.set_text(item["id"], reader.read(im))
+            self.index.commit()
+        except Exception:
+            pass  # searchable text is a bonus; never block a review on it
 
     def review(self, image_id: int, category: str | None) -> dict:
         with self.lock:
@@ -210,6 +243,8 @@ class ReviewApp:
                 except Exception:
                     pass  # learning is a bonus; never block a review on it
             updated = review_image(self.dest, self.index, image_id, category)
+            self._read_text_if_needed(updated)
+            updated = self.index.get(image_id)
             self._thumbs.pop(image_id, None)
             self._changed()
         if category and category not in self.categories:
@@ -297,6 +332,16 @@ def make_handler(app: ReviewApp, port_ref: dict):
                     return self._send(200, body, CONTENT_TYPES[Path(name).suffix])
                 if rest == "api/summary":
                     return self._json(200, app.summary())
+                if rest == "api/search":
+                    q = (query.get("q") or [""])[0][:200]
+                    return self._json(200, {"query": q, "images": app.search(q)})
+                parts = rest.split("/")
+                if len(parts) == 4 and parts[:2] == ["api", "images"] and parts[2].isdigit() \
+                        and parts[3] == "text":
+                    text = app.text(int(parts[2]))
+                    if text is None:
+                        return self._error(404, "no such image")
+                    return self._json(200, {"text": text})
                 if rest == "api/duplicates":
                     return self._json(200, {"groups": app.duplicates()})
                 if rest == "api/blurry":

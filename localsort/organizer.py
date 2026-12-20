@@ -52,6 +52,8 @@ class SortResult:
     action: str  # copied | moved | skipped-duplicate | error | planned
     error: str | None = None
     learned: bool = False  # category came from your past corrections
+    text_chars: int = 0  # how much text OCR read from it (0 = none or not read)
+    filed_by_text: bool = False  # moved to Documents/Screenshots because it's mostly text
 
 
 @dataclass
@@ -62,6 +64,8 @@ class SortOptions:
     by_month: bool = False
     batch_size: int = 16
     recursive: bool = True
+    ocr: bool = True  # read text from Documents, Screenshots and unsure photos
+    ocr_all: bool = False  # read text from every photo (slower)
 
 
 @dataclass
@@ -171,6 +175,10 @@ class Index:
             ("size", "INTEGER"),
             ("blur_ok", "INTEGER DEFAULT 0"),
             ("trashed_from", "TEXT"),
+            ("ocr_text", "TEXT"),  # text read from the photo (v0.4), local only
+            ("ocr_norm", "TEXT"),  # same, normalized for search
+            ("ocr_done", "INTEGER DEFAULT 0"),
+            ("filed_by_text", "INTEGER DEFAULT 0"),
         ):
             if col not in have:
                 self.db.execute(f"ALTER TABLE images ADD COLUMN {col} {decl}")
@@ -196,36 +204,40 @@ class Index:
         self.db.commit()
 
     def add(self, run_id, r: SortResult, sha, scores, taken, embedding=None,
-            quality: dict | None = None) -> None:
+            quality: dict | None = None) -> int:
         q = quality or {}
-        self.db.execute(
+        cur = self.db.execute(
             "INSERT OR REPLACE INTO images(run_id, source, dest, sha256, category, confidence,"
             " scores, taken, sensitive, action, created, embedding, learned,"
-            " sharpness, width, height, size)"
-            " VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
+            " sharpness, width, height, size, filed_by_text)"
+            " VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
             (
                 run_id, str(r.source), str(r.dest), sha, r.category, r.confidence,
                 json.dumps(scores), taken.isoformat(), int(r.category in SENSITIVE_CATEGORIES),
                 r.action, time.time(), to_blob(embedding), int(r.learned),
                 q.get("sharpness"), q.get("width"), q.get("height"),
                 r.dest.stat().st_size if r.dest and r.dest.exists() else None,
+                int(r.filed_by_text),
             ),
         )
+        return cur.lastrowid
 
     # --- review screen ------------------------------------------------------
     COLUMNS = (
         "id, dest, category, confidence, scores, taken, reviewed, corrected_from, learned,"
         " sensitive, embedding IS NOT NULL, sharpness, width, height, size, blur_ok, action,"
-        " trashed_from, sha256"
+        " trashed_from, sha256, ocr_done, ocr_text IS NOT NULL AND ocr_text != '', filed_by_text"
     )
 
     def _row(self, row) -> dict:
         keys = ("id", "dest", "category", "confidence", "scores", "taken", "reviewed",
                 "corrected_from", "learned", "sensitive", "has_embedding", "sharpness",
-                "width", "height", "size", "blur_ok", "action", "trashed_from", "sha256")
+                "width", "height", "size", "blur_ok", "action", "trashed_from", "sha256",
+                "ocr_done", "has_text", "filed_by_text")
         d = dict(zip(keys, row))
         d["scores"] = json.loads(d["scores"] or "{}")
-        for k in ("reviewed", "learned", "sensitive", "has_embedding", "blur_ok"):
+        for k in ("reviewed", "learned", "sensitive", "has_embedding", "blur_ok", "ocr_done",
+                  "has_text", "filed_by_text"):
             d[k] = bool(d[k])
         return d
 
@@ -316,6 +328,49 @@ class Index:
             (quality["sharpness"], quality["width"], quality["height"], size, image_id),
         )
 
+    # --- text (OCR) and search ---------------------------------------------
+    def set_text(self, image_id: int, text: str) -> None:
+        from .ocr import normalize
+
+        self.db.execute(
+            "UPDATE images SET ocr_text=?, ocr_norm=?, ocr_done=1 WHERE id=?",
+            (text, normalize(text), image_id),
+        )
+
+    def text(self, image_id: int) -> str | None:
+        row = self.db.execute("SELECT ocr_text FROM images WHERE id=?", (image_id,)).fetchone()
+        return row[0] if row else None
+
+    def needs_text(self, categories: set[str] | None) -> list[tuple[int, str]]:
+        """(id, path) of photos not read yet: in `categories`, or all if None."""
+        rows = self.db.execute(
+            f"SELECT id, dest, category FROM images WHERE {LIVE} AND ocr_done=0 ORDER BY id"
+        ).fetchall()
+        return [(i, d) for i, d, c in rows if categories is None or c in categories]
+
+    def search(self, query: str, limit: int = 300) -> list[tuple[dict, list[str]]]:
+        """Photos whose text, file name or folder contain every word of `query`.
+
+        Matching ignores case, accents, punctuation and spaces, so 'grocery mart'
+        finds 'GROCERYMART'. Returns (row, normalized words), best matches first."""
+        from .ocr import normalize
+
+        words = [w for w in (normalize(x) for x in query.split()) if w]
+        if not words:
+            return []
+        hits = []
+        for image_id, dest, category, norm in self.db.execute(
+            f"SELECT id, dest, category, COALESCE(ocr_norm, '') FROM images WHERE {LIVE}"
+        ):
+            name = normalize(Path(dest).name) + "|" + normalize(category)
+            if not all(w in norm or w in name for w in words):
+                continue
+            # Text matches count most; several mentions rank higher.
+            score = sum(norm.count(w) * 2 + (w in name) for w in words)
+            hits.append((score, image_id))
+        hits.sort(key=lambda h: (-h[0], -h[1]))
+        return [(self.get(i), words) for _, i in hits[:limit]]
+
     def commit(self) -> None:
         self.db.commit()
 
@@ -364,6 +419,11 @@ def sort_images(
     examples = None
     if (dest / INDEX_DIR / "index.sqlite").is_file():
         examples = (index or Index(dest)).examples()
+    from .ocr import MAYBE_TEXT_SCORE, OCR_CATEGORIES, get_reader, looks_like_document
+
+    # None if OCR isn't installed: sorting still works. Also used in a dry run
+    # (reading changes nothing), so the preview matches the real result.
+    reader = get_reader() if opts.ocr else None
 
     for batch in _batched(images, opts.batch_size):
         loaded, ok_paths = [], []
@@ -382,11 +442,33 @@ def sort_images(
             continue
         preds = apply_examples(classifier.classify(loaded), examples)
         for p, im, pred in zip(ok_paths, loaded, preds):
-            category = pred.category if pred.confidence >= opts.min_confidence else REVIEW_FOLDER
+            confidence = pred.confidence
+            category = pred.category if confidence >= opts.min_confidence else REVIEW_FOLDER
+            learned = getattr(pred, "learned", False)
+            text, filed_by_text = None, False
+            text_cats = [c for c in OCR_CATEGORIES if c in pred.scores]
+            if reader and (
+                opts.ocr_all
+                or category in OCR_CATEGORIES
+                or category == REVIEW_FOLDER
+                or any(pred.scores[c] >= MAYBE_TEXT_SCORE for c in text_cats)
+            ):
+                try:
+                    text = reader.read(im)
+                except Exception:
+                    text = None  # unreadable for OCR; `localsort ocr` can retry
+                # Mostly text, e.g. a receipt the AI saw as Food: file it as a document.
+                # Your own corrections (learned) always win.
+                if (text and text_cats and not learned and category not in OCR_CATEGORIES
+                        and looks_like_document(text)):
+                    category = max(text_cats, key=lambda c: pred.scores[c])
+                    confidence = max(pred.scores[category], opts.min_confidence)
+                    filed_by_text = True
             taken = photo_date(p, im)
             folder = target_folder(dest, category, taken, opts.by_month)
-            r = SortResult(p, folder / p.name, category, pred.confidence, "planned",
-                           learned=getattr(pred, "learned", False))
+            r = SortResult(p, folder / p.name, category, confidence, "planned",
+                           learned=learned, filed_by_text=filed_by_text,
+                           text_chars=len(text or ""))
             try:
                 if not opts.dry_run:
                     sha = file_sha256(p)
@@ -406,8 +488,10 @@ def sort_images(
                             quality = analyze(im)
                         except Exception:
                             quality = None
-                        index.add(run.run_id, r, sha, pred.scores, taken,
-                                  getattr(pred, "embedding", None), quality)
+                        new_id = index.add(run.run_id, r, sha, pred.scores, taken,
+                                           getattr(pred, "embedding", None), quality)
+                        if text is not None:
+                            index.set_text(new_id, text)
             except Exception as e:
                 r.action, r.error = "error", str(e)
             run.results.append(r)

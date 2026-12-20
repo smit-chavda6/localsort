@@ -6,6 +6,7 @@
     localsort review ~/Pictures/Sorted   # check and correct categories in your browser
     localsort duplicates ~/Pictures/Sorted
     localsort blurry ~/Pictures/Sorted
+    localsort search ~/Pictures/Sorted grocery receipt
     localsort empty-trash ~/Pictures/Sorted
     localsort privacy-check
 """
@@ -56,7 +57,14 @@ def _cmd_sort(args) -> int:
         min_confidence=args.min_confidence,
         by_month=args.by_month,
         recursive=not args.no_recursive,
+        ocr=not args.no_ocr,
+        ocr_all=args.ocr_all,
     )
+    from .ocr import available
+
+    if opts.ocr and not available():
+        print("Note: text reading (OCR) isn't installed, so documents won't be searchable.\n"
+              "      Install it with: pip install rapidocr-onnxruntime")
     dest = Path(args.dest)
 
     def show(r):
@@ -64,6 +72,10 @@ def _cmd_sort(args) -> int:
         msg = f"{r.confidence:5.0%}  {r.source.name}  ->  {rel}  [{r.action}]"
         if r.learned:
             msg += "  (learned from your reviews)"
+        if r.filed_by_text:
+            msg += "  (filed by its text: it's mostly text)"
+        elif r.text_chars:
+            msg += f"  (read {r.text_chars} characters of text)"
         if r.error:
             msg += f"  {r.error}"
         print(msg)
@@ -231,6 +243,70 @@ def _cmd_empty_trash(args) -> int:
     return 0
 
 
+def _cmd_ocr(args) -> int:
+    privacy.enable_offline_mode()
+    from PIL import Image
+
+    from .ocr import OCR_CATEGORIES, get_reader
+    from .organizer import REVIEW_FOLDER
+
+    reader = get_reader()
+    if reader is None:
+        print("Text reading (OCR) isn't installed. Install it with:\n"
+              "  pip install rapidocr-onnxruntime", file=sys.stderr)
+        return 2
+    index = _open_library(args.dest)
+    if index is None:
+        return 2
+    todo = index.needs_text(None if args.all else OCR_CATEGORIES | {REVIEW_FOLDER})
+    if not todo:
+        print("All photos that need it have been read. Use --all to read every photo.")
+        return 0
+    print(f"Reading text from {len(todo)} photo(s), on this computer...")
+    found = failed = 0
+    for n, (image_id, path) in enumerate(todo, 1):
+        try:
+            with Image.open(path) as im:
+                text = reader.read(im)
+            index.set_text(image_id, text)
+            found += bool(text)
+        except Exception:
+            failed += 1
+        if n % 10 == 0 or n == len(todo):
+            index.commit()
+            print(f"  {n}/{len(todo)}", end="\r" if n < len(todo) else "\n", flush=True)
+    print(f"Found text in {found} photo(s)." + (f" {failed} could not be read." if failed else ""))
+    print("Search it with `localsort search` or in `localsort review`.")
+    return 0
+
+
+def _cmd_search(args) -> int:
+    privacy.enable_offline_mode()
+    from .ocr import snippet
+
+    index = _open_library(args.dest)
+    if index is None:
+        return 2
+    query = " ".join(args.words)
+    results = index.search(query, limit=args.limit)
+    if not results:
+        print(f"No photos found for {query!r}.")
+        unread = len(index.needs_text(None))
+        if unread:
+            print(f"({unread} photo(s) haven't been read for text. `localsort ocr --all` reads them.)")
+        return 1
+    dest = Path(args.dest).resolve()
+    bold = sys.stdout.isatty()
+    for item, words in results:
+        print(Path(item["dest"]).relative_to(dest))
+        snip = snippet(index.text(item["id"]) or "", words)
+        if snip:
+            m = f"\033[1m{snip['match']}\033[0m" if bold else f"[{snip['match']}]"
+            print(f"    {snip['before']}{m}{snip['after']}")
+    print(f"\n{len(results)} photo(s) found.")
+    return 0
+
+
 def _cmd_review(args) -> int:
     privacy.enable_offline_mode()  # the page is served locally; nothing goes out
     from .categories import load_categories
@@ -267,6 +343,9 @@ def main(argv=None) -> int:
     s.add_argument("--by-month", action="store_true", help="Category/Year/Month folders")
     s.add_argument("--categories", help="JSON file with your own categories")
     s.add_argument("--no-recursive", action="store_true", help="don't look in subfolders")
+    s.add_argument("--no-ocr", action="store_true", help="don't read text from documents")
+    s.add_argument("--ocr-all", action="store_true",
+                   help="read text from every photo, not only documents and screenshots")
     s.add_argument("-q", "--quiet", action="store_true")
     s.set_defaults(fn=_cmd_sort)
 
@@ -287,6 +366,18 @@ def main(argv=None) -> int:
     b.add_argument("--threshold", type=float, default=75.0,
                    help="sharpness below this is flagged (default 75)")
     b.set_defaults(fn=_cmd_blurry)
+
+    o = sub.add_parser("ocr", help="read text from photos so you can search it")
+    o.add_argument("dest")
+    o.add_argument("--all", action="store_true",
+                   help="every photo, not only documents, screenshots and unsure ones")
+    o.set_defaults(fn=_cmd_ocr)
+
+    se = sub.add_parser("search", help="find photos by the text in them, file name or folder")
+    se.add_argument("dest")
+    se.add_argument("words", nargs="+")
+    se.add_argument("--limit", type=int, default=50)
+    se.set_defaults(fn=_cmd_search)
 
     sc = sub.add_parser("scan", help="analyse photos sorted by an older version")
     sc.add_argument("dest")
