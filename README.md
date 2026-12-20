@@ -104,6 +104,54 @@ never written to disk.
 Options: `--no-browser` prints the link instead of opening it; `--port 8765`
 uses a fixed port.
 
+## Clean up: duplicates, blurry photos, trash
+
+The review screen has a **Clean up** section:
+
+- **Duplicates** groups exact copies and similar shots (bursts, edits,
+  re-saved or resized copies, a shaky version of a good photo). LocalSort
+  suggests the best one to keep: most pixels, then not blurry, then the
+  higher-quality file. Change the choice with the Keep / Remove buttons. If
+  the photos aren't really duplicates, click **Not duplicates** and they won't
+  be flagged again.
+- **Blurry** lists photos that look out of focus or shaky, blurriest first.
+  **Keep** the ones you like and they won't be flagged again.
+- **Trash** holds everything you removed. **Restore** puts a photo back where it
+  was.
+
+**Nothing is ever deleted by accident.** Removed photos move to `_Trash` inside
+your sorted folder. They're only deleted when you run:
+
+```bash
+localsort empty-trash ~/Pictures/Sorted
+```
+
+It shows how many photos and how much space, and asks you to type `delete`
+to confirm.
+
+The same tools work from the command line:
+
+```bash
+localsort duplicates ~/Pictures/Sorted
+```
+
+```bash
+localsort blurry ~/Pictures/Sorted
+```
+
+Add `--trash-extras` to `duplicates` to move every photo not marked "keep" to
+the trash in one go (still recoverable). Libraries sorted by an older version
+are analysed automatically the first time (or run `localsort scan`).
+
+How it decides, all on your computer:
+
+- **Exact copies:** identical file content (SHA-256).
+- **Similar shots:** the AI fingerprints are at least 0.86 alike. In testing,
+  burst shots, edits, re-saves and a shaky copy scored 0.91 to 0.98, and
+  unrelated photos at most 0.62. Change it with `--threshold`.
+- **Blurry:** how much fine detail the sharpest parts of the photo have, so a
+  sharp subject on a soft background isn't flagged.
+
 ## Your own categories
 
 No training needed: describe each folder in plain words. See
@@ -134,7 +182,8 @@ python -m pytest -q
 ## Roadmap
 
 Built so far: auto-categorization, smart folders, local-only mode, review
-screen that learns from corrections. Next, in order: duplicate and blur detection, on-device
+screen that learns from corrections, duplicate and blur detection with a
+recoverable trash. Next, in order: on-device
 OCR for documents, keyword search over tags, watch folders, a locked folder for
 sensitive images, and on-device face grouping. A cloud mode, if ever added,
 will be opt-in per folder and off by default.

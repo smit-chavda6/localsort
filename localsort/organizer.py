@@ -22,6 +22,7 @@ from PIL import Image
 
 from .categories import SENSITIVE_CATEGORIES
 from .learning import ExampleBank, apply_examples, to_blob
+from .quality import analyze
 
 IMAGE_EXTS = {".jpg", ".jpeg", ".png", ".webp", ".bmp", ".gif", ".tif", ".tiff"}
 try:  # Optional HEIC/HEIF support (iPhone photos)
@@ -33,6 +34,8 @@ except ImportError:
     pass
 
 REVIEW_FOLDER = "_Review"  # low-confidence images go here for a human to check
+TRASH_FOLDER = "_Trash"  # removed photos wait here until you empty the trash
+LIVE = "action IN ('copied','moved')"  # rows for photos that are in the library
 INDEX_DIR = ".localsort"
 
 
@@ -154,16 +157,27 @@ class Index:
             );
             """
         )
-        # Columns added in v0.2 (review screen). Older indexes are upgraded in place.
+        # Columns added in v0.2 (review) and v0.3 (duplicates, blur, trash).
+        # Older indexes are upgraded in place.
         have = {r[1] for r in self.db.execute("PRAGMA table_info(images)")}
         for col, decl in (
             ("reviewed", "INTEGER DEFAULT 0"),
             ("corrected_from", "TEXT"),
             ("embedding", "BLOB"),
             ("learned", "INTEGER DEFAULT 0"),
+            ("sharpness", "REAL"),
+            ("width", "INTEGER"),
+            ("height", "INTEGER"),
+            ("size", "INTEGER"),
+            ("blur_ok", "INTEGER DEFAULT 0"),
+            ("trashed_from", "TEXT"),
         ):
             if col not in have:
                 self.db.execute(f"ALTER TABLE images ADD COLUMN {col} {decl}")
+        # Pairs you said are NOT duplicates (smaller id first).
+        self.db.execute(
+            "CREATE TABLE IF NOT EXISTS not_duplicates (a INTEGER, b INTEGER, PRIMARY KEY (a, b))"
+        )
         self.db.commit()
 
     def known_hash(self, sha: str) -> str | None:
@@ -181,36 +195,43 @@ class Index:
         )
         self.db.commit()
 
-    def add(self, run_id, r: SortResult, sha, scores, taken, embedding=None) -> None:
+    def add(self, run_id, r: SortResult, sha, scores, taken, embedding=None,
+            quality: dict | None = None) -> None:
+        q = quality or {}
         self.db.execute(
             "INSERT OR REPLACE INTO images(run_id, source, dest, sha256, category, confidence,"
-            " scores, taken, sensitive, action, created, embedding, learned)"
-            " VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?)",
+            " scores, taken, sensitive, action, created, embedding, learned,"
+            " sharpness, width, height, size)"
+            " VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
             (
                 run_id, str(r.source), str(r.dest), sha, r.category, r.confidence,
                 json.dumps(scores), taken.isoformat(), int(r.category in SENSITIVE_CATEGORIES),
                 r.action, time.time(), to_blob(embedding), int(r.learned),
+                q.get("sharpness"), q.get("width"), q.get("height"),
+                r.dest.stat().st_size if r.dest and r.dest.exists() else None,
             ),
         )
 
     # --- review screen ------------------------------------------------------
     COLUMNS = (
         "id, dest, category, confidence, scores, taken, reviewed, corrected_from, learned,"
-        " sensitive, embedding IS NOT NULL"
+        " sensitive, embedding IS NOT NULL, sharpness, width, height, size, blur_ok, action,"
+        " trashed_from, sha256"
     )
 
     def _row(self, row) -> dict:
         keys = ("id", "dest", "category", "confidence", "scores", "taken", "reviewed",
-                "corrected_from", "learned", "sensitive", "has_embedding")
+                "corrected_from", "learned", "sensitive", "has_embedding", "sharpness",
+                "width", "height", "size", "blur_ok", "action", "trashed_from", "sha256")
         d = dict(zip(keys, row))
         d["scores"] = json.loads(d["scores"] or "{}")
-        for k in ("reviewed", "learned", "sensitive", "has_embedding"):
+        for k in ("reviewed", "learned", "sensitive", "has_embedding", "blur_ok"):
             d[k] = bool(d[k])
         return d
 
     def list_images(self, category: str | None = None, unreviewed_only: bool = False,
                     max_confidence: float | None = None) -> list[dict]:
-        q = f"SELECT {self.COLUMNS} FROM images WHERE action IN ('copied','moved')"
+        q = f"SELECT {self.COLUMNS} FROM images WHERE {LIVE}"
         args: list = []
         if category:
             q += " AND category=?"
@@ -233,7 +254,7 @@ class Index:
         out = {}
         for cat, total, todo in self.db.execute(
             "SELECT category, COUNT(*), SUM(reviewed=0) FROM images"
-            " WHERE action IN ('copied','moved') GROUP BY category ORDER BY category"
+            f" WHERE {LIVE} GROUP BY category ORDER BY category"
         ):
             out[cat] = {"total": total, "unreviewed": todo or 0}
         return out
@@ -246,10 +267,54 @@ class Index:
         """Images you confirmed or corrected, used to sort similar ones the same way."""
         rows = self.db.execute(
             "SELECT embedding, category FROM images WHERE reviewed=1 AND embedding IS NOT NULL"
-            " AND category != ?",
+            f" AND category != ? AND {LIVE}",
             (REVIEW_FOLDER,),
         ).fetchall()
         return ExampleBank.from_rows(rows)
+
+    # --- duplicates, blur, trash -------------------------------------------
+    def live_with_embeddings(self) -> list[tuple[int, bytes | None, str]]:
+        return self.db.execute(
+            f"SELECT id, embedding, sha256 FROM images WHERE {LIVE} ORDER BY id"
+        ).fetchall()
+
+    def not_duplicate_pairs(self) -> set[tuple[int, int]]:
+        return {(a, b) for a, b in self.db.execute("SELECT a, b FROM not_duplicates")}
+
+    def mark_not_duplicates(self, ids: list[int]) -> None:
+        ids = sorted(set(ids))
+        self.db.executemany(
+            "INSERT OR IGNORE INTO not_duplicates(a, b) VALUES (?, ?)",
+            [(a, b) for i, a in enumerate(ids) for b in ids[i + 1:]],
+        )
+        self.db.commit()
+
+    def blurry(self, threshold: float) -> list[dict]:
+        q = (f"SELECT {self.COLUMNS} FROM images WHERE {LIVE} AND blur_ok=0"
+             " AND sharpness IS NOT NULL AND sharpness < ? ORDER BY sharpness ASC")
+        return [self._row(r) for r in self.db.execute(q, (threshold,))]
+
+    def trashed(self) -> list[dict]:
+        q = f"SELECT {self.COLUMNS} FROM images WHERE action='trashed' ORDER BY id DESC"
+        return [self._row(r) for r in self.db.execute(q)]
+
+    def missing_quality(self, want_embeddings: bool = True) -> list[tuple[int, str, bool]]:
+        """Photos sorted before v0.3, or without a fingerprint: (id, path, needs_embedding)."""
+        cond = "sharpness IS NULL OR size IS NULL"
+        if want_embeddings:
+            cond += " OR embedding IS NULL"
+        return [
+            (i, d, not e)
+            for i, d, e in self.db.execute(
+                f"SELECT id, dest, embedding IS NOT NULL FROM images WHERE {LIVE} AND ({cond})"
+            )
+        ]
+
+    def set_quality(self, image_id: int, quality: dict, size: int | None) -> None:
+        self.db.execute(
+            "UPDATE images SET sharpness=?, width=?, height=?, size=? WHERE id=?",
+            (quality["sharpness"], quality["width"], quality["height"], size, image_id),
+        )
 
     def commit(self) -> None:
         self.db.commit()
@@ -337,8 +402,12 @@ def sort_images(
                         else:
                             shutil.copy2(p, r.dest)
                             r.action = "copied"
+                        try:
+                            quality = analyze(im)
+                        except Exception:
+                            quality = None
                         index.add(run.run_id, r, sha, pred.scores, taken,
-                                  getattr(pred, "embedding", None))
+                                  getattr(pred, "embedding", None), quality)
             except Exception as e:
                 r.action, r.error = "error", str(e)
             run.results.append(r)
@@ -384,6 +453,8 @@ def review_image(dest: Path, index: Index, image_id: int, category: str | None =
     item = index.get(image_id)
     if item is None:
         raise KeyError(f"No image with id {image_id}")
+    if item["action"] not in ("copied", "moved"):
+        raise ValueError("This photo is in the trash. Restore it first.")
     old = Path(item["dest"])
     new_cat = safe_category_name(category) if category else item["category"]
     if new_cat == REVIEW_FOLDER:
@@ -405,6 +476,91 @@ def review_image(dest: Path, index: Index, image_id: int, category: str | None =
     )
     index.commit()
     return index.get(image_id)
+
+
+def trash_image(dest: Path, index: Index, image_id: int) -> dict:
+    """Move a photo to <dest>/_Trash/<same sub-path>. Nothing is deleted."""
+    dest = dest.resolve()
+    item = index.get(image_id)
+    if item is None:
+        raise KeyError(image_id)
+    if item["action"] == "trashed":
+        return item
+    old = Path(item["dest"])
+    if not old.is_file() or not _is_within(old, dest):
+        raise FileNotFoundError(f"File is missing: {old}")
+    target = unique_path(dest / TRASH_FOLDER / old.relative_to(dest))
+    target.parent.mkdir(parents=True, exist_ok=True)
+    shutil.move(str(old), str(target))
+    _remove_empty_parents(old.parent, dest)
+    index.db.execute(
+        "UPDATE images SET action='trashed', trashed_from=?, dest=? WHERE id=?",
+        (item["action"] + "|" + str(old), str(target), image_id),
+    )
+    index.commit()
+    return index.get(image_id)
+
+
+def restore_image(dest: Path, index: Index, image_id: int) -> dict:
+    """Put a trashed photo back where it was."""
+    dest = dest.resolve()
+    item = index.get(image_id)
+    if item is None:
+        raise KeyError(image_id)
+    if item["action"] != "trashed":
+        return item
+    prev_action, _, old = (item["trashed_from"] or "").partition("|")
+    cur = Path(item["dest"])
+    if not cur.is_file():
+        raise FileNotFoundError(f"File is missing from the trash: {cur}")
+    target = unique_path(Path(old))
+    if not _is_within(target, dest):
+        raise ValueError("Original location is outside the library.")
+    target.parent.mkdir(parents=True, exist_ok=True)
+    shutil.move(str(cur), str(target))
+    _remove_empty_parents(cur.parent, dest)
+    index.db.execute(
+        "UPDATE images SET action=?, dest=?, trashed_from=NULL WHERE id=?",
+        (prev_action or "copied", str(target), image_id),
+    )
+    index.commit()
+    return index.get(image_id)
+
+
+def empty_trash(dest: Path) -> int:
+    """Permanently delete everything in <dest>/_Trash. Returns files deleted."""
+    dest = dest.resolve()
+    index = Index(dest)
+    n = 0
+    for item in index.trashed():
+        p = Path(item["dest"])
+        if p.is_file() and _is_within(p, dest / TRASH_FOLDER):
+            p.unlink()
+            n += 1
+        index.db.execute("UPDATE images SET action='deleted' WHERE id=?", (item["id"],))
+    index.commit()
+    trash = dest / TRASH_FOLDER
+    if trash.is_dir():
+        for d in sorted((x for x in trash.rglob("*") if x.is_dir()), reverse=True):
+            try:
+                d.rmdir()
+            except OSError:
+                pass
+        try:
+            trash.rmdir()
+        except OSError:
+            pass
+    return n
+
+
+def mark_sharp(index: Index, image_id: int) -> dict:
+    """You looked at a 'possibly blurry' photo and want to keep it: stop flagging it."""
+    index.db.execute("UPDATE images SET blur_ok=1 WHERE id=?", (image_id,))
+    index.commit()
+    item = index.get(image_id)
+    if item is None:
+        raise KeyError(image_id)
+    return item
 
 
 def undo_last(dest: Path) -> tuple[int, int]:

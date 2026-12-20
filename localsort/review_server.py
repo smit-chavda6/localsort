@@ -26,7 +26,11 @@ from urllib.parse import parse_qs, urlparse
 
 from PIL import Image, ImageOps
 
-from .organizer import REVIEW_FOLDER, Index, _is_within, review_image
+from .duplicates import DEFAULT_SIMILARITY, find_groups, reclaimable_bytes
+from .organizer import (
+    REVIEW_FOLDER, Index, _is_within, mark_sharp, restore_image, review_image, trash_image,
+)
+from .quality import DEFAULT_BLUR_THRESHOLD
 
 WEB_FILES = {"": "index.html", "app.js": "app.js", "app.css": "app.css"}
 CONTENT_TYPES = {".html": "text/html; charset=utf-8", ".js": "text/javascript; charset=utf-8",
@@ -49,7 +53,9 @@ CSRF_HEADER = "X-LocalSort"
 class ReviewApp:
     """State shared by all requests: the destination folder, its index, and helpers."""
 
-    def __init__(self, dest: Path, categories: list[str], embedder=None):
+    def __init__(self, dest: Path, categories: list[str], embedder=None,
+                 similarity: float = DEFAULT_SIMILARITY,
+                 blur_threshold: float = DEFAULT_BLUR_THRESHOLD):
         self.dest = Path(dest).resolve()
         if not (self.dest / ".localsort" / "index.sqlite").is_file():
             raise FileNotFoundError(
@@ -61,11 +67,27 @@ class ReviewApp:
         self.lock = threading.Lock()  # SQLite connection + file moves, one at a time
         self.index = Index(self.dest)
         self._thumbs: OrderedDict[int, bytes] = OrderedDict()
+        self.similarity = similarity
+        self.blur_threshold = blur_threshold
+        self._groups: list[dict] | None = None  # duplicate groups, cached until a change
+
+    def _changed(self) -> None:
+        """Call (holding the lock) after any change to the library."""
+        self._groups = None
+
+    def _duplicate_groups(self) -> list[dict]:
+        # Caller holds the lock.
+        if self._groups is None:
+            self._groups = find_groups(self.index, self.similarity)
+        return self._groups
 
     # --- data --------------------------------------------------------------
     def summary(self) -> dict:
         with self.lock:
             counts = self.index.category_counts()
+            groups = self._duplicate_groups()
+            blurry = len(self.index.blurry(self.blur_threshold))
+            trashed = self.index.trashed()
         names = sorted(set(self.categories) | set(counts) - {REVIEW_FOLDER})
         todo = sum(c["unreviewed"] for c in counts.values())
         total = sum(c["total"] for c in counts.values())
@@ -76,7 +98,68 @@ class ReviewApp:
             "review_folder": REVIEW_FOLDER,
             "total": total,
             "unreviewed": todo,
+            "duplicates": {
+                "groups": len(groups),
+                "extras": sum(len(g["items"]) - 1 for g in groups),
+                "reclaimable": reclaimable_bytes(groups),
+            },
+            "blurry": blurry,
+            "trash": {"count": len(trashed), "bytes": sum(t.get("size") or 0 for t in trashed)},
         }
+
+    def duplicates(self) -> list[dict]:
+        with self.lock:
+            groups = self._duplicate_groups()
+        return [
+            {"kind": g["kind"], "keep": g["keep"], "images": [self._public(i) for i in g["items"]]}
+            for g in groups
+        ]
+
+    def blurry(self) -> list[dict]:
+        with self.lock:
+            items = self.index.blurry(self.blur_threshold)
+        return [self._public(i) for i in items]
+
+    def trash(self) -> list[dict]:
+        with self.lock:
+            items = self.index.trashed()
+        return [self._public(i) for i in items]
+
+    def act(self, image_id: int, action: str) -> dict:
+        """trash | restore | sharp (keep a 'possibly blurry' photo)."""
+        with self.lock:
+            if action == "trash":
+                item = trash_image(self.dest, self.index, image_id)
+            elif action == "restore":
+                item = restore_image(self.dest, self.index, image_id)
+            elif action == "sharp":
+                item = mark_sharp(self.index, image_id)
+            else:
+                raise ValueError("unknown action")
+            self._thumbs.pop(image_id, None)
+            self._changed()
+        return self._public(item)
+
+    def resolve_duplicates(self, keep: list[int], remove: list[int]) -> None:
+        """Trash `remove`. If you kept several, they stop being flagged as duplicates."""
+        if not keep:
+            raise ValueError("Keep at least one photo from the group.")
+        if set(keep) & set(remove):
+            raise ValueError("A photo can't be both kept and removed.")
+        with self.lock:
+            try:
+                for image_id in remove:
+                    trash_image(self.dest, self.index, image_id)
+                    self._thumbs.pop(image_id, None)
+                if len(keep) > 1:
+                    self.index.mark_not_duplicates(keep)
+            finally:
+                self._changed()
+
+    def not_duplicates(self, ids: list[int]) -> None:
+        with self.lock:
+            self.index.mark_not_duplicates(ids)
+            self._changed()
 
     def images(self, view: str, category: str | None) -> list[dict]:
         with self.lock:
@@ -104,6 +187,13 @@ class ReviewApp:
             "learned": item["learned"],
             "sensitive": item["sensitive"],
             "missing": not path.is_file(),
+            "width": item.get("width"),
+            "height": item.get("height"),
+            "size": item.get("size"),
+            "sharpness": item.get("sharpness"),
+            "blurry": (item.get("sharpness") is not None and not item.get("blur_ok")
+                       and item["sharpness"] < self.blur_threshold),
+            "trashed": item.get("action") == "trashed",
         }
 
     def review(self, image_id: int, category: str | None) -> dict:
@@ -121,6 +211,7 @@ class ReviewApp:
                     pass  # learning is a bonus; never block a review on it
             updated = review_image(self.dest, self.index, image_id, category)
             self._thumbs.pop(image_id, None)
+            self._changed()
         if category and category not in self.categories:
             self.categories.append(category)
         return self._public(updated)
@@ -206,6 +297,12 @@ def make_handler(app: ReviewApp, port_ref: dict):
                     return self._send(200, body, CONTENT_TYPES[Path(name).suffix])
                 if rest == "api/summary":
                     return self._json(200, app.summary())
+                if rest == "api/duplicates":
+                    return self._json(200, {"groups": app.duplicates()})
+                if rest == "api/blurry":
+                    return self._json(200, {"images": app.blurry()})
+                if rest == "api/trash":
+                    return self._json(200, {"images": app.trash()})
                 if rest == "api/images":
                     view = (query.get("view") or ["todo"])[0]
                     cat = (query.get("category") or [None])[0]
@@ -247,16 +344,39 @@ def make_handler(app: ReviewApp, port_ref: dict):
                 f"http://127.0.0.1:{port_ref['port']}", f"http://localhost:{port_ref['port']}"
             ):
                 return self._error(403, "bad origin")
-            if not rest.startswith("api/images/") or not rest.rsplit("/", 1)[1].isdigit():
-                return self._error(404, "not found")
             try:
-                length = min(int(self.headers.get("Content-Length") or 0), 10_000)
+                length = min(int(self.headers.get("Content-Length") or 0), 100_000)
                 body = json.loads(self.rfile.read(length) or b"{}")
-                category = body.get("category")
-                if category is not None and not isinstance(category, str):
-                    return self._error(400, "category must be text")
-                item = app.review(int(rest.rsplit("/", 1)[1]), category)
-                return self._json(200, {"image": item, "summary": app.summary()})
+                if not isinstance(body, dict):
+                    return self._error(400, "bad request")
+                parts = rest.split("/")
+                # api/images/<id>  -> confirm or move to a category
+                if len(parts) == 3 and parts[:2] == ["api", "images"] and parts[2].isdigit():
+                    category = body.get("category")
+                    if category is not None and not isinstance(category, str):
+                        return self._error(400, "category must be text")
+                    item = app.review(int(parts[2]), category)
+                    return self._json(200, {"image": item, "summary": app.summary()})
+                # api/images/<id>/<trash|restore|sharp>
+                if (len(parts) == 4 and parts[:2] == ["api", "images"] and parts[2].isdigit()
+                        and parts[3] in ("trash", "restore", "sharp")):
+                    item = app.act(int(parts[2]), parts[3])
+                    return self._json(200, {"image": item, "summary": app.summary()})
+                # api/duplicates/resolve {keep: [...], remove: [...]} | dismiss {ids: [...]}
+                if rest in ("api/duplicates/resolve", "api/duplicates/dismiss"):
+                    def ids(key):
+                        v = body.get(key) or []
+                        if not isinstance(v, list) or not all(
+                            isinstance(x, int) and not isinstance(x, bool) for x in v
+                        ):
+                            raise ValueError(f"{key} must be a list of photo ids")
+                        return v
+                    if rest.endswith("resolve"):
+                        app.resolve_duplicates(ids("keep"), ids("remove"))
+                    else:
+                        app.not_duplicates(ids("ids"))
+                    return self._json(200, {"summary": app.summary()})
+                return self._error(404, "not found")
             except KeyError:
                 return self._error(404, "no such image")
             except (ValueError, FileNotFoundError) as e:

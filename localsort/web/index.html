@@ -22,6 +22,10 @@
   <nav class="side" aria-label="Views">
     <button class="nav" data-view="todo" id="nav-todo">Needs review <span class="count" id="count-todo"></span></button>
     <button class="nav" data-view="all" id="nav-all">All photos <span class="count" id="count-all"></span></button>
+    <div class="side-label">Clean up</div>
+    <button class="nav" data-view="duplicates" id="nav-duplicates">Duplicates <span class="count" id="count-duplicates"></span></button>
+    <button class="nav" data-view="blurry" id="nav-blurry">Blurry <span class="count" id="count-blurry"></span></button>
+    <button class="nav" data-view="trash" id="nav-trash">Trash <span class="count" id="count-trash"></span></button>
     <div class="side-label">Folders</div>
     <div id="nav-cats"></div>
   </nav>
@@ -30,9 +34,10 @@
     <div class="toolbar">
       <h1 id="view-title">Needs review</h1>
       <p class="hint" id="view-hint"></p>
-      <p class="keys"><kbd>←</kbd><kbd>→</kbd> move · <kbd>Enter</kbd> confirm · <kbd>1</kbd>–<kbd>3</kbd> pick suggestion · <kbd>Space</kbd> enlarge</p>
+      <p class="keys" id="keys"><kbd>←</kbd><kbd>→</kbd> move · <kbd>Enter</kbd> confirm · <kbd>1</kbd>–<kbd>3</kbd> pick suggestion · <kbd>Space</kbd> enlarge</p>
     </div>
     <div class="grid" id="grid" role="list"></div>
+    <div class="groups" id="groups"></div>
     <div class="empty" id="empty" hidden>
       <div class="empty-title">All caught up</div>
       <div class="muted">Nothing here needs your attention.</div>

@@ -2,11 +2,13 @@
 // LocalSort review screen. Talks only to the LocalSort process on this computer
 // (same origin, enforced by the page's Content-Security-Policy).
 
+const REVIEW_VIEWS = ["todo", "all", "category"];
 const state = {
-  view: "todo", // todo | all | category
+  view: "todo", // todo | all | category | duplicates | blurry | trash
   category: null,
   summary: null,
   images: [],
+  groups: [],
   active: 0,
 };
 const UNSURE_LABEL = "Unsure";
@@ -28,6 +30,13 @@ function el(tag, attrs = {}, ...children) {
 
 const label = (cat) => (cat === state.summary?.review_folder ? UNSURE_LABEL : cat);
 const pct = (x) => `${Math.round(x * 100)}%`;
+function bytes(n) {
+  if (!n) return "0 MB";
+  const units = ["B", "KB", "MB", "GB"];
+  let i = 0;
+  while (n >= 1024 && i < units.length - 1) { n /= 1024; i++; }
+  return `${n < 10 && i ? n.toFixed(1) : Math.round(n)} ${units[i]}`;
+}
 
 async function api(path, body) {
   const opts = body === undefined ? {} : {
@@ -71,8 +80,12 @@ function renderSummary() {
     el("span", {}, label(cat)),
     el("span", { class: "count", text: c.unreviewed ? `${c.unreviewed} / ${c.total}` : String(c.total) }));
   }));
-  $("nav-todo").setAttribute("aria-current", String(state.view === "todo"));
-  $("nav-all").setAttribute("aria-current", String(state.view === "all"));
+  $("count-duplicates").textContent = s.duplicates.groups || "";
+  $("count-blurry").textContent = s.blurry || "";
+  $("count-trash").textContent = s.trash.count || "";
+  for (const v of ["todo", "all", "duplicates", "blurry", "trash"]) {
+    $(`nav-${v}`).setAttribute("aria-current", String(state.view === v));
+  }
 }
 
 function viewText() {
@@ -81,6 +94,23 @@ function viewText() {
       "Least certain first. Confirm what's right, move what's wrong. LocalSort learns from both."];
   }
   if (state.view === "all") return ["All photos", "Everything LocalSort has sorted into this folder."];
+  if (state.view === "duplicates") {
+    const d = state.summary.duplicates;
+    return ["Duplicates", d.groups
+      ? `${d.groups} group${d.groups > 1 ? "s" : ""} of copies and near-identical shots. `
+        + `Removing the extras frees ${bytes(d.reclaimable)}. Removed photos go to the Trash, where you can restore them.`
+      : "Copies and near-identical shots will show up here."];
+  }
+  if (state.view === "blurry") {
+    return ["Blurry", "Photos that look out of focus or shaky, blurriest first. Keep the ones you like."];
+  }
+  if (state.view === "trash") {
+    const t = state.summary.trash;
+    return ["Trash", t.count
+      ? `${t.count} photo${t.count > 1 ? "s" : ""} (${bytes(t.bytes)}) waiting here. Nothing is deleted until you run `
+        + "localsort empty-trash."
+      : "Removed photos wait here so you can change your mind."];
+  }
   if (state.category === state.summary.review_folder) {
     return [UNSURE_LABEL, "LocalSort wasn't confident about these. Pick a folder for each."];
   }
@@ -160,6 +190,19 @@ function renderGrid() {
   const [title, hint] = viewText();
   $("view-title").textContent = title;
   $("view-hint").textContent = hint;
+  $("keys").hidden = !REVIEW_VIEWS.includes(state.view);
+  $("groups").replaceChildren();
+  if (state.view === "duplicates") {
+    $("grid").replaceChildren();
+    $("groups").replaceChildren(...state.groups.map(groupPanel));
+    $("empty").hidden = state.groups.length > 0;
+    return;
+  }
+  if (state.view === "blurry" || state.view === "trash") {
+    $("grid").replaceChildren(...state.images.map(cleanupTile));
+    $("empty").hidden = state.images.length > 0;
+    return;
+  }
   state.active = Math.min(state.active, Math.max(0, state.images.length - 1));
   $("grid").replaceChildren(...state.images.map(card));
   $("empty").hidden = state.images.length > 0;
@@ -173,8 +216,120 @@ function setActive(i, scroll = true) {
   if (scroll && node) node.scrollIntoView({ block: "nearest", behavior: "smooth" });
 }
 
+// ---------------------------------------------------------------- clean up
+function photoFacts(img) {
+  const facts = [];
+  if (img.width) facts.push(`${img.width}×${img.height}`);
+  if (img.size) facts.push(bytes(img.size));
+  if (img.sharpness != null) facts.push(img.blurry ? "blurry" : "sharp");
+  return facts.join(" · ");
+}
+
+function tile(img, { badges = [], actions = [], className = "" } = {}) {
+  return el("article", { class: `tile ${className}`, "data-id": img.id },
+    el("button", { class: "thumb", "aria-label": `Enlarge ${img.name}`, onclick: () => enlarge(img) },
+      img.missing ? el("span", { class: "missing", text: "File missing" })
+        : el("img", { src: `thumb/${img.id}`, alt: "", loading: "lazy", decoding: "async" })),
+    el("div", { class: "body" },
+      el("div", { class: "name", title: img.name, text: img.name }),
+      el("div", { class: "meta", title: img.folder, text: img.folder }),
+      el("div", { class: "meta", text: photoFacts(img) }),
+      badges.length ? el("div", { class: "badges" }, badges) : null,
+      actions.length ? el("div", { class: "actions" }, actions) : null));
+}
+
+function groupPanel(group) {
+  // Which photos to keep: starts with LocalSort's suggestion, you can change it.
+  const keep = new Set([group.keep]);
+  const n = group.images.length;
+  const kindLabel = group.kind === "exact" ? "Exact copies" : "Similar shots";
+  const panel = el("section", { class: "group", "aria-label": `${kindLabel}, ${n} photos` });
+  const tiles = el("div", { class: "tiles" });
+  const apply = el("button", { class: "btn primary" });
+  const freed = el("span", { class: "muted" });
+
+  function refresh() {
+    tiles.replaceChildren(...group.images.map((img) => {
+      const kept = keep.has(img.id);
+      const toggle = el("button", {
+        class: "btn toggle", "aria-pressed": String(kept),
+        title: kept ? "Click to remove this one" : "Click to keep this one",
+        onclick: () => { kept ? keep.delete(img.id) : keep.add(img.id); refresh(); },
+      }, kept ? "Keep" : "Remove");
+      const badges = img.id === group.keep ? [el("span", { class: "badge ok", text: "Best" })] : [];
+      if (img.blurry) badges.push(el("span", { class: "badge warn", text: "Blurry" }));
+      return tile(img, { badges, actions: [toggle], className: kept ? "kept" : "removing" });
+    }));
+    const removing = group.images.filter((i) => !keep.has(i.id));
+    const size = removing.reduce((t, i) => t + (i.size || 0), 0);
+    apply.disabled = keep.size === 0;
+    apply.textContent = keep.size === 0 ? "Keep at least one"
+      : removing.length ? `Move ${removing.length} to Trash` : "Keep all";
+    freed.textContent = removing.length ? `Frees ${bytes(size)}` : "";
+  }
+
+  apply.addEventListener("click", async () => {
+    const remove = group.images.filter((i) => !keep.has(i.id)).map((i) => i.id);
+    try {
+      await api("api/duplicates/resolve", { keep: [...keep], remove });
+      toast(remove.length ? `Moved ${remove.length} photo${remove.length > 1 ? "s" : ""} to Trash` : "Kept all");
+      await load();
+    } catch (e) { toast(e.message, true); }
+  });
+  const notDup = el("button", {
+    class: "btn ghost",
+    onclick: async () => {
+      try {
+        await api("api/duplicates/dismiss", { ids: group.images.map((i) => i.id) });
+        toast("Got it, these won't be flagged again");
+        await load();
+      } catch (e) { toast(e.message, true); }
+    },
+  }, "Not duplicates");
+
+  refresh();
+  panel.append(
+    el("header", { class: "group-head" },
+      el("strong", { text: kindLabel }), el("span", { class: "muted", text: ` · ${n} photos` })),
+    tiles,
+    el("footer", { class: "group-foot" }, freed, notDup, apply));
+  return panel;
+}
+
+async function act(img, action, message) {
+  try {
+    await api(`api/images/${img.id}/${action}`, {});
+    toast(message);
+    await load();
+  } catch (e) { toast(e.message, true); }
+}
+
+function cleanupTile(img) {
+  if (state.view === "trash") {
+    return tile(img, {
+      actions: [el("button", { class: "btn primary", onclick: () => act(img, "restore", "Restored") }, "Restore")],
+    });
+  }
+  return tile(img, {
+    badges: [el("span", { class: "badge warn", text: `Sharpness ${Math.round(img.sharpness)}` })],
+    actions: [
+      el("button", { class: "btn", onclick: () => act(img, "sharp", "Kept. It won't be flagged again") }, "Keep"),
+      el("button", { class: "btn danger", onclick: () => act(img, "trash", "Moved to Trash") }, "Move to Trash"),
+    ],
+  });
+}
+
 // ---------------------------------------------------------------- actions
 async function load() {
+  if (!REVIEW_VIEWS.includes(state.view)) {
+    const [summary, data] = await Promise.all([api("api/summary"), api(`api/${state.view}`)]);
+    state.summary = summary;
+    state.groups = data.groups || [];
+    state.images = data.images || [];
+    renderSummary();
+    renderGrid();
+    return;
+  }
   const q = state.view === "category"
     ? `view=category&category=${encodeURIComponent(state.category)}` : `view=${state.view}`;
   const [summary, list] = await Promise.all([api("api/summary"), api(`api/images?${q}`)]);
@@ -252,7 +407,7 @@ function askNewFolder() {
 
 // ---------------------------------------------------------------- keyboard
 document.addEventListener("keydown", (e) => {
-  if (document.querySelector("dialog[open]")) return;
+  if (document.querySelector("dialog[open]") || !REVIEW_VIEWS.includes(state.view)) return;
   const tag = (e.target.tagName || "").toLowerCase();
   if (tag === "select" || tag === "input" || e.metaKey || e.ctrlKey || e.altKey) return;
   const img = state.images[state.active];
@@ -274,6 +429,7 @@ document.addEventListener("keydown", (e) => {
   e.preventDefault();
 });
 
-$("nav-todo").addEventListener("click", () => setView("todo"));
-$("nav-all").addEventListener("click", () => setView("all"));
+for (const v of ["todo", "all", "duplicates", "blurry", "trash"]) {
+  $(`nav-${v}`).addEventListener("click", () => setView(v));
+}
 load().catch((e) => toast(e.message, true));
