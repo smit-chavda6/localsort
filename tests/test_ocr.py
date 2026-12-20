@@ -138,9 +138,10 @@ def test_search_and_text_endpoints(server):
     app, port, token, ids = server
     status, _, data = req(port, "GET", f"/{token}/api/search?q=grocery%20mart")
     res = json.loads(data)
-    assert status == 200 and [i["name"] for i in res["images"]] == ["doc_receipt.png"]
-    assert res["images"][0]["snippet"]["match"] == "GROCERYMART"
-    assert res["images"][0]["has_text"] is True
+    assert status == 200 and [i["name"] for i in res["text"]] == ["doc_receipt.png"]
+    assert res["text"][0]["snippet"]["match"] == "GROCERYMART"
+    assert res["text"][0]["has_text"] is True and res["text"][0]["why"] == "text"
+    assert res["picture_search"] is False and res["pictures"] == [] == res["maybe"]
     text = json.loads(req(port, "GET", f"/{token}/api/images/{ids['doc_receipt.png']}/text")[2])
     assert text["text"].startswith("GROCERYMART")
     assert req(port, "GET", f"/{token}/api/images/99999/text")[0] == 404
@@ -189,3 +190,10 @@ def test_mostly_text_photo_is_filed_as_document(tmp_path):
     preview = sort_images(src, tmp_path / "preview", FoodGuessClassifier(), SortOptions(dry_run=True))
     assert {r.source.name: r.category for r in preview.results}["receipt.png"] == "Documents"
     assert not (tmp_path / "preview").exists()
+
+
+def test_filler_words_are_ignored_in_text_search(library):
+    dest, index, ids = library
+    names = lambda q: [Path(r["dest"]).name for r, _ in index.search(q)]
+    assert names("the rent") == ["doc_letter.png"]  # 'the' would match everything
+    assert names("a zebra") == []  # not "everything containing an a"

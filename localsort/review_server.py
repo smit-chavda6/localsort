@@ -31,6 +31,7 @@ from .organizer import (
     REVIEW_FOLDER, Index, _is_within, mark_sharp, restore_image, review_image, trash_image,
 )
 from .ocr import OCR_CATEGORIES, get_reader, snippet
+from .picture_search import PictureSearch
 from .quality import DEFAULT_BLUR_THRESHOLD
 
 WEB_FILES = {"": "index.html", "app.js": "app.js", "app.css": "app.css"}
@@ -56,7 +57,7 @@ class ReviewApp:
 
     def __init__(self, dest: Path, categories: list[str], embedder=None,
                  similarity: float = DEFAULT_SIMILARITY,
-                 blur_threshold: float = DEFAULT_BLUR_THRESHOLD):
+                 blur_threshold: float = DEFAULT_BLUR_THRESHOLD, clip=None):
         self.dest = Path(dest).resolve()
         if not (self.dest / ".localsort" / "index.sqlite").is_file():
             raise FileNotFoundError(
@@ -71,10 +72,13 @@ class ReviewApp:
         self.similarity = similarity
         self.blur_threshold = blur_threshold
         self._groups: list[dict] | None = None  # duplicate groups, cached until a change
+        self.pictures = PictureSearch(clip) if clip is not None else None
 
     def _changed(self) -> None:
         """Call (holding the lock) after any change to the library."""
         self._groups = None
+        if self.pictures:
+            self.pictures.invalidate()
 
     def _duplicate_groups(self) -> list[dict]:
         # Caller holds the lock.
@@ -199,15 +203,35 @@ class ReviewApp:
             "filed_by_text": item.get("filed_by_text", False),
         }
 
-    def search(self, query: str) -> list[dict]:
+    def search(self, query: str) -> dict:
+        """Text matches first, then photos that look like the words, then weaker guesses."""
         with self.lock:
-            results = self.index.search(query)
-            out = []
-            for item, words in results:
+            text_hits = []
+            for item, words in self.index.search(query):
                 pub = self._public(item)
                 pub["snippet"] = snippet(self.index.text(item["id"]) or "", words)
-                out.append(pub)
-        return out
+                pub["why"] = "text"
+                text_hits.append(pub)
+            shown = {h["id"] for h in text_hits}
+            matches, maybe = (self.pictures.search(self.index, query)
+                              if self.pictures else ([], []))
+
+            def pics(pairs, why):
+                out = []
+                for image_id, score in pairs:
+                    item = self.index.get(image_id)
+                    if item and image_id not in shown:
+                        pub = self._public(item)
+                        pub["why"], pub["score"] = why, score
+                        out.append(pub)
+                return out
+
+            return {
+                "text": text_hits,
+                "pictures": pics(matches, "looks"),
+                "maybe": pics(maybe, "maybe"),
+                "picture_search": self.pictures is not None,
+            }
 
     def text(self, image_id: int) -> str | None:
         with self.lock:
@@ -334,7 +358,7 @@ def make_handler(app: ReviewApp, port_ref: dict):
                     return self._json(200, app.summary())
                 if rest == "api/search":
                     q = (query.get("q") or [""])[0][:200]
-                    return self._json(200, {"query": q, "images": app.search(q)})
+                    return self._json(200, {"query": q, **app.search(q)})
                 parts = rest.split("/")
                 if len(parts) == 4 and parts[:2] == ["api", "images"] and parts[2].isdigit() \
                         and parts[3] == "text":

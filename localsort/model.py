@@ -178,3 +178,36 @@ class ClipClassifier:
                 )
             )
         return preds
+
+
+class LazyClip:
+    """The CLIP model, loaded on first use (about 1 second); thread-safe.
+
+    `image(img)` gives an image fingerprint, `text([...])` text fingerprints.
+    `LazyClip.create(model_dir)` returns None when the model isn't installed."""
+
+    def __init__(self, model_dir: Path | None = None):
+        import threading
+
+        self.model_dir = model_dir
+        self._clf: ClipClassifier | None = None
+        self._lock = threading.Lock()
+
+    @classmethod
+    def create(cls, model_dir: Path | None = None) -> "LazyClip | None":
+        if not (Path(model_dir or default_model_dir()) / "tokenizer.json").is_file():
+            return None
+        return cls(model_dir)
+
+    def _model(self) -> ClipClassifier:
+        if self._clf is None:
+            self._clf = ClipClassifier({"_": ["a photo"]}, self.model_dir)
+        return self._clf
+
+    def image(self, img: Image.Image) -> np.ndarray:
+        with self._lock:
+            return self._model().embed_images([img])[0]
+
+    def text(self, texts: list[str]) -> np.ndarray:
+        with self._lock:
+            return self._model().embed_text(texts)

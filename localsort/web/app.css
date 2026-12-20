@@ -171,6 +171,8 @@ main { padding: 20px 24px 60px; min-width: 0; }
 .group-foot { display: flex; align-items: center; justify-content: flex-end; gap: 10px; margin-top: 12px; }
 .group-foot .muted { margin-right: auto; }
 
+.results + .results { margin-top: 26px; }
+.results h2 { font-size: 14px; font-weight: 650; margin: 0 0 10px; color: var(--muted); }
 .empty { text-align: center; padding: 80px 0; }
 .empty-title { font-size: 18px; font-weight: 600; margin-bottom: 4px; }
 

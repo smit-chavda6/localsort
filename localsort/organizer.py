@@ -355,7 +355,12 @@ class Index:
         finds 'GROCERYMART'. Returns (row, normalized words), best matches first."""
         from .ocr import normalize
 
+        from .ocr import STOPWORDS
+
         words = [w for w in (normalize(x) for x in query.split()) if w]
+        # Filler words ("a", "the", "of") match almost any text; skip them,
+        # unless that's all there is.
+        words = [w for w in words if w not in STOPWORDS] or words
         if not words:
             return []
         hits = []

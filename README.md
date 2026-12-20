@@ -105,6 +105,41 @@ never written to disk.
 Options: `--no-browser` prints the link instead of opening it; `--port 8765`
 uses a fixed port.
 
+## Search by what's in the picture
+
+Type what you're looking for in plain words. LocalSort finds photos that
+show it, even if nobody ever tagged or named them:
+
+```bash
+localsort search ~/Pictures/Sorted red car
+```
+
+```bash
+localsort search ~/Pictures/Sorted birthday cake
+```
+
+The same search box on the review screen (press <kbd>/</kbd>) shows up to three
+sections:
+
+- **Text or file name:** the words appear in the photo's text (see OCR below),
+  its file name or folder.
+- **Looks like "…":** photos that show what you described.
+- **Might also match:** a few weaker guesses, clearly separated, so you can
+  glance at them without them cluttering the real results.
+
+It uses the same AI model as sorting, on your computer: your words and every
+photo become fingerprints, and the closest photos win. Each photo is compared
+against "a photo of <your words>" *relative to* a plain "a photo", which stops
+photos that are close to everything from showing up. With the sample photos,
+real matches scored +0.025 to +0.07, and words that matched nothing
+("sunset", "red car", "a dog") never went above +0.018. So matches need +0.02,
+and "might also match" covers +0.012 to +0.02.
+
+Filler words like "a", "the" and "of" are ignored in text matching. Add
+`--text-only` or `--pictures-only` to search just one way. Searching by picture
+needs the model from `localsort setup`. Photos sorted before this version
+already have fingerprints.
+
 ## Read and search text in photos (OCR)
 
 LocalSort reads the text in documents, receipts, letters, tickets and
@@ -216,7 +251,7 @@ python -m pytest -q
 
 Built so far: auto-categorization, smart folders, local-only mode, review
 screen that learns from corrections, duplicate and blur detection with a
-recoverable trash, on-device OCR with text search. Next, in order: search by
-what's in the picture ("red car", "sunset"), watch folders, a locked folder for
+recoverable trash, on-device OCR with text search, search by what's in the
+picture. Next, in order: watch folders, a locked folder for
 sensitive images, and on-device face grouping. A cloud mode, if ever added,
 will be opt-in per folder and off by default.

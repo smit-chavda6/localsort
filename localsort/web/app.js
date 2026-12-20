@@ -10,6 +10,7 @@ const state = {
   summary: null,
   images: [],
   groups: [],
+  results: null, // search: {text, pictures, maybe, picture_search}
   query: "",
   active: 0,
 };
@@ -104,11 +105,13 @@ function viewText() {
       : "Copies and near-identical shots will show up here."];
   }
   if (state.view === "search") {
-    const n = state.images.length;
-    return [`Search: ${state.query}`, n
-      ? `${n} photo${n > 1 ? "s" : ""} with this in their text, file name or folder.`
-      : "Nothing found. Only documents, screenshots and unsure photos are read automatically; "
-        + "run localsort ocr --all to read every photo."];
+    const r = state.results;
+    const n = r ? r.text.length + r.pictures.length + r.maybe.length : 0;
+    if (n) return [`Search: ${state.query}`, `${n} photo${n > 1 ? "s" : ""} found.`];
+    return [`Search: ${state.query}`, (r && !r.picture_search
+      ? "Nothing found in the text of your photos. Searching by what photos show needs the AI model: run localsort setup."
+      : "Nothing found. Try fewer or different words. "
+        + "Only documents, screenshots and unsure photos are read for text; localsort ocr --all reads every photo.")];
   }
   if (state.view === "blurry") {
     return ["Blurry", "Photos that look out of focus or shaky, blurriest first. Keep the ones you like."];
@@ -209,6 +212,21 @@ function renderGrid() {
     $("grid").replaceChildren();
     $("groups").replaceChildren(...state.groups.map(groupPanel));
     $("empty").hidden = state.groups.length > 0;
+    return;
+  }
+  if (state.view === "search") {
+    $("grid").replaceChildren();
+    const r = state.results;
+    const sections = [
+      ["Text or file name", r.text],
+      [`Looks like \u201c${state.query}\u201d`, r.pictures],
+      ["Might also match", r.maybe],
+    ].filter(([, list]) => list.length);
+    $("groups").replaceChildren(...sections.map(([title, list]) =>
+      el("section", { class: "results", "aria-label": title },
+        el("h2", { text: title }),
+        el("div", { class: "grid" }, list.map(cleanupTile)))));
+    $("empty").hidden = sections.length > 0;
     return;
   }
   if (TILE_VIEWS.includes(state.view)) {
@@ -349,6 +367,7 @@ async function act(img, action, message) {
 function cleanupTile(img) {
   if (state.view === "search") {
     const badges = [el("span", { class: "badge", text: label(img.category) })];
+    if (img.why === "maybe") badges.push(el("span", { class: "badge", text: "Weak match" }));
     if (img.sensitive) badges.push(el("span", { class: "badge warn", text: "Sensitive" }));
     return tile(img, { badges, actions: [textButton(img)].filter(Boolean) });
   }
@@ -375,6 +394,7 @@ async function load() {
     state.summary = summary;
     state.groups = data.groups || [];
     state.images = data.images || [];
+    state.results = state.view === "search" ? data : null;
     renderSummary();
     renderGrid();
     return;

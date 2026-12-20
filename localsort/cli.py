@@ -6,7 +6,7 @@
     localsort review ~/Pictures/Sorted   # check and correct categories in your browser
     localsort duplicates ~/Pictures/Sorted
     localsort blurry ~/Pictures/Sorted
-    localsort search ~/Pictures/Sorted grocery receipt
+    localsort search ~/Pictures/Sorted red car
     localsort empty-trash ~/Pictures/Sorted
     localsort privacy-check
 """
@@ -100,24 +100,10 @@ def _cmd_undo(args) -> int:
 
 def _lazy_embedder(model_dir):
     """Returns embed(img), loading the model on first use; None if it isn't installed."""
-    import threading
+    from .model import LazyClip
 
-    from .model import default_model_dir
-
-    if not (Path(model_dir or default_model_dir()) / "tokenizer.json").is_file():
-        return None
-    lock = threading.Lock()
-    cache = {}
-
-    def embed(img):
-        with lock:
-            if "clf" not in cache:
-                from .model import ClipClassifier
-
-                cache["clf"] = ClipClassifier({"_": ["a photo"]}, model_dir)
-        return cache["clf"].embed_images([img])[0]
-
-    return embed
+    clip = LazyClip.create(model_dir)
+    return clip.image if clip else None
 
 
 def _open_library(dest: str):
@@ -282,28 +268,54 @@ def _cmd_ocr(args) -> int:
 
 def _cmd_search(args) -> int:
     privacy.enable_offline_mode()
+    from .model import LazyClip
     from .ocr import snippet
+    from .picture_search import PictureSearch
 
     index = _open_library(args.dest)
     if index is None:
         return 2
     query = " ".join(args.words)
-    results = index.search(query, limit=args.limit)
-    if not results:
-        print(f"No photos found for {query!r}.")
-        unread = len(index.needs_text(None))
-        if unread:
-            print(f"({unread} photo(s) haven't been read for text. `localsort ocr --all` reads them.)")
-        return 1
     dest = Path(args.dest).resolve()
     bold = sys.stdout.isatty()
-    for item, words in results:
-        print(Path(item["dest"]).relative_to(dest))
+    shown: set[int] = set()
+
+    text_hits = [] if args.pictures_only else index.search(query, limit=args.limit)
+    if text_hits:
+        print(f"Text or file name contains {query!r}:")
+    for item, words in text_hits:
+        shown.add(item["id"])
+        print(f"  {Path(item['dest']).relative_to(dest)}")
         snip = snippet(index.text(item["id"]) or "", words)
         if snip:
             m = f"\033[1m{snip['match']}\033[0m" if bold else f"[{snip['match']}]"
-            print(f"    {snip['before']}{m}{snip['after']}")
-    print(f"\n{len(results)} photo(s) found.")
+            print(f"      {snip['before']}{m}{snip['after']}")
+
+    matches, maybe = [], []
+    clip = None if args.text_only else LazyClip.create(args.model_dir)
+    if clip:
+        matches, maybe = PictureSearch(clip).search(index, query, limit=args.limit)
+        matches = [(i, sc) for i, sc in matches if i not in shown]
+        maybe = [(i, sc) for i, sc in maybe if i not in shown]
+    gap = "\n" if text_hits else ""
+    if matches:
+        print(f"{gap}Looks like {query!r}:")
+        gap = "\n"
+        for i, _ in matches:
+            print(f"  {Path(index.get(i)['dest']).relative_to(dest)}")
+    if maybe:
+        print(f"{gap}Might also match:")
+        for i, _ in maybe:
+            print(f"  {Path(index.get(i)['dest']).relative_to(dest)}")
+
+    total = len(text_hits) + len(matches) + len(maybe)
+    if not total:
+        print(f"No photos found for {query!r}.")
+        unread = len(index.needs_text(None))
+        if unread and not args.pictures_only:
+            print(f"({unread} photo(s) haven't been read for text. `localsort ocr --all` reads them.)")
+        return 1
+    print(f"\n{total} photo(s) found.")
     return 0
 
 
@@ -317,8 +329,11 @@ def _cmd_review(args) -> int:
         return 2
     _scan(index, args.model_dir)
     index.db.close()
+    from .model import LazyClip
+
+    clip = LazyClip.create(args.model_dir)
     app = ReviewApp(Path(args.dest), list(load_categories(args.categories)),
-                    _lazy_embedder(args.model_dir))
+                    clip.image if clip else None, clip=clip)
     run(app, port=args.port, open_browser=not args.no_browser)
     return 0
 
@@ -373,10 +388,13 @@ def main(argv=None) -> int:
                    help="every photo, not only documents, screenshots and unsure ones")
     o.set_defaults(fn=_cmd_ocr)
 
-    se = sub.add_parser("search", help="find photos by the text in them, file name or folder")
+    se = sub.add_parser("search", help="find photos by what they show or the text in them")
     se.add_argument("dest")
     se.add_argument("words", nargs="+")
     se.add_argument("--limit", type=int, default=50)
+    only = se.add_mutually_exclusive_group()
+    only.add_argument("--text-only", action="store_true", help="only the text read from photos")
+    only.add_argument("--pictures-only", action="store_true", help="only what photos show")
     se.set_defaults(fn=_cmd_search)
 
     sc = sub.add_parser("scan", help="analyse photos sorted by an older version")

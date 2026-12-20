@@ -142,3 +142,10 @@ MAYBE_TEXT_SCORE = 0.10
 def looks_like_document(text: str) -> bool:
     lines = [l for l in (text or "").splitlines() if normalize(l)]
     return len(lines) >= DOC_MIN_LINES and len(normalize(text)) >= DOC_MIN_CHARS
+
+
+# Filler words ignored by text search ("a cat" searches for "cat").
+STOPWORDS = {
+    "a", "an", "the", "of", "in", "on", "at", "and", "or", "with", "for", "to", "from",
+    "my", "our", "some", "is", "are", "photo", "photos", "picture", "pictures", "image", "images",
+}
