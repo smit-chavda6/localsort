@@ -5,12 +5,13 @@
 const REVIEW_VIEWS = ["todo", "all", "category"];
 const TILE_VIEWS = ["blurry", "trash", "search"];
 const state = {
-  view: "todo", // todo | all | category | duplicates | blurry | trash
+  view: "todo", // todo | all | category | duplicates | blurry | trash | search | locked
   category: null,
   summary: null,
   images: [],
   groups: [],
   results: null, // search: {text, pictures, maybe, picture_search}
+  locked: null, // {set_up, open, count, images, auto_lock_minutes}
   query: "",
   active: 0,
 };
@@ -86,7 +87,8 @@ function renderSummary() {
   $("count-duplicates").textContent = s.duplicates.groups || "";
   $("count-blurry").textContent = s.blurry || "";
   $("count-trash").textContent = s.trash.count || "";
-  for (const v of ["todo", "all", "duplicates", "blurry", "trash"]) {
+  $("count-locked").textContent = s.locked.count || "";
+  for (const v of ["todo", "all", "duplicates", "blurry", "trash", "locked"]) {
     $(`nav-${v}`).setAttribute("aria-current", String(state.view === v));
   }
 }
@@ -103,6 +105,16 @@ function viewText() {
       ? `${d.groups} group${d.groups > 1 ? "s" : ""} of copies and near-identical shots. `
         + `Removing the extras frees ${bytes(d.reclaimable)}. Removed photos go to the Trash, where you can restore them.`
       : "Copies and near-identical shots will show up here."];
+  }
+  if (state.view === "locked") {
+    const l = state.locked;
+    if (!l.set_up) return ["Locked folder", "Encrypt IDs, passports and other private photos with a passphrase."];
+    if (!l.open) {
+      return ["Locked folder", `${l.count} encrypted photo${l.count === 1 ? "" : "s"}. `
+        + "Names, dates and text are encrypted too."];
+    }
+    return ["Locked folder", `Open. It locks again after ${l.auto_lock_minutes} minutes without activity, `
+      + "or when you click Lock now. Nothing decrypted is saved to disk."];
   }
   if (state.view === "search") {
     const r = state.results;
@@ -161,14 +173,16 @@ function card(img, i) {
   const select = el("select", { "aria-label": `Move ${img.name} to folder`, disabled: img.missing },
     el("option", { value: "", text: "Move to…" }),
     options.map((c) => el("option", { value: c, text: c, disabled: c === img.category })),
-    el("option", { value: "__new__", text: "+ New folder…" }));
+    el("option", { value: "__new__", text: "+ New folder…" }),
+    s.locked.set_up ? el("option", { value: "__lock__", text: "Locked folder (encrypted)" }) : null);
   select.addEventListener("change", async () => {
     const v = select.value;
     select.value = "";
     if (v === "__new__") {
       const name = await askNewFolder();
       if (name) decide(img, name);
-    } else if (v) decide(img, v);
+    } else if (v === "__lock__") lockPhoto(img);
+    else if (v) decide(img, v);
   });
 
   const isUnsure = img.category === s.review_folder;
@@ -212,6 +226,12 @@ function renderGrid() {
     $("grid").replaceChildren();
     $("groups").replaceChildren(...state.groups.map(groupPanel));
     $("empty").hidden = state.groups.length > 0;
+    return;
+  }
+  if (state.view === "locked") {
+    $("grid").replaceChildren();
+    $("groups").replaceChildren(lockedPanel());
+    $("empty").hidden = true;
     return;
   }
   if (state.view === "search") {
@@ -385,16 +405,96 @@ function cleanupTile(img) {
   });
 }
 
+// ---------------------------------------------------------------- locked folder
+async function lockPhoto(img) {
+  try {
+    const res = await api(`api/images/${img.id}/lock`, {});
+    const still = res.still_unlocked || [];
+    if (still.length) {
+      toast(`Locked. An unlocked copy still exists: ${still.join(", ")}`, true);
+    } else {
+      toast("Locked and encrypted");
+    }
+    await load();
+  } catch (e) { toast(e.message, true); }
+}
+
+function lockedPanel() {
+  const l = state.locked;
+  if (!l.set_up) {
+    return el("section", { class: "group locked-panel" },
+      el("p", { text: "To set up the locked folder, run this once in a terminal. You'll choose a "
+        + "passphrase and get a recovery key to keep somewhere safe:" }),
+      el("pre", { class: "cmd", text: `localsort lock-setup "${state.summary.dest}"` }),
+      el("p", { class: "muted", text: "Then lock photos from here (Move to… → Locked folder), or "
+        + "lock everything in Documents with: localsort lock --sensitive" }));
+  }
+  if (!l.open) {
+    const input = el("input", { type: "password", id: "vault-pass", autocomplete: "current-password",
+      "aria-label": "Passphrase", placeholder: "Passphrase" });
+    const err = el("p", { class: "error", role: "alert" });
+    const button = el("button", { class: "btn primary", type: "submit" }, "Unlock");
+    const form = el("form", { class: "unlock-form" }, input, button);
+    form.addEventListener("submit", async (e) => {
+      e.preventDefault();
+      if (!input.value) return;
+      button.disabled = true;
+      button.textContent = "Unlocking…";
+      try {
+        await api("api/vault/unlock", { passphrase: input.value });
+        input.value = "";
+        await load();
+      } catch (ex) {
+        err.textContent = ex.message;
+        input.select();
+      } finally {
+        button.disabled = false;
+        button.textContent = "Unlock";
+      }
+    });
+    setTimeout(() => input.focus(), 0);
+    return el("section", { class: "group locked-panel" },
+      el("p", { text: "Enter your passphrase to see the locked photos. Forgot it? Use your "
+        + "recovery key in the terminal: localsort lock-passphrase --recovery" }),
+      form, err);
+  }
+  const lockNow = el("button", { class: "btn", onclick: async () => {
+    await api("api/vault/lock", {});
+    toast("Locked");
+    await load();
+  } }, "Lock now");
+  const tiles = l.images.map((img) => tile(img, {
+    badges: img.category ? [el("span", { class: "badge", text: img.category })] : [],
+    actions: [
+      textButton(img),
+      el("button", { class: "btn", title: "Decrypt and put it back in its folder",
+        onclick: async () => {
+          try {
+            await api(`api/images/${img.id}/unlock-file`, {});
+            toast(`Moved ${img.name} out of the locked folder`);
+            await load();
+          } catch (e) { toast(e.message, true); }
+        } }, "Move out"),
+    ].filter(Boolean),
+  }));
+  return el("div", {},
+    el("div", { class: "locked-bar" }, lockNow),
+    l.images.length ? el("div", { class: "grid" }, tiles)
+      : el("p", { class: "muted", text: "No photos are locked yet." }));
+}
+
 // ---------------------------------------------------------------- actions
 async function load() {
   if (!REVIEW_VIEWS.includes(state.view)) {
     const path = state.view === "search"
       ? `api/search?q=${encodeURIComponent(state.query)}` : `api/${state.view}`;
+    // (api/locked answers with the folder's state and, when open, its photos.)
     const [summary, data] = await Promise.all([api("api/summary"), api(path)]);
     state.summary = summary;
     state.groups = data.groups || [];
     state.images = data.images || [];
     state.results = state.view === "search" ? data : null;
+    state.locked = state.view === "locked" ? data : null;
     rememberTotal(summary);
     renderSummary();
     renderGrid();
@@ -505,7 +605,7 @@ document.addEventListener("keydown", (e) => {
   e.preventDefault();
 });
 
-for (const v of ["todo", "all", "duplicates", "blurry", "trash"]) {
+for (const v of ["todo", "all", "duplicates", "blurry", "trash", "locked"]) {
   $(`nav-${v}`).addEventListener("click", () => { $("search-input").value = ""; setView(v); });
 }
 

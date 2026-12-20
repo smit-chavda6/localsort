@@ -60,6 +60,7 @@ def _cmd_sort(args) -> int:
         recursive=not args.no_recursive,
         ocr=not args.no_ocr,
         ocr_all=args.ocr_all,
+        lock_sensitive=args.lock_sensitive,
     )
     from .ocr import available
 
@@ -73,15 +74,23 @@ def _cmd_sort(args) -> int:
         msg = f"{r.confidence:5.0%}  {r.source.name}  ->  {rel}  [{r.action}]"
         if r.learned:
             msg += "  (learned from your reviews)"
-        if r.filed_by_text:
+        if r.locked:
+            msg = f"{r.confidence:5.0%}  {r.source.name}  ->  locked folder (encrypted)  [{r.action}]"
+        elif r.filed_by_text:
             msg += "  (filed by its text: it's mostly text)"
         elif r.text_chars:
             msg += f"  (read {r.text_chars} characters of text)"
+        for p in r.still_unlocked:
+            msg += f"\n       Note: an unlocked copy still exists: {p}"
         if r.error:
             msg += f"  {r.error}"
         print(msg)
 
-    run = sort_images(Path(args.source), dest, clf, opts, progress=None if args.quiet else show)
+    try:
+        run = sort_images(Path(args.source), dest, clf, opts, progress=None if args.quiet else show)
+    except ValueError as e:
+        print(e, file=sys.stderr)
+        return 2
     print("\nSummary" + (" (dry run, nothing changed)" if args.dry_run else f" (run {run.run_id})"))
     for cat, n in run.counts().items():
         print(f"  {cat:<14} {n}")
@@ -110,7 +119,18 @@ def _cmd_watch(args) -> int:
         print(e, file=sys.stderr)
         return 2
     opts = SortOptions(move=args.move, min_confidence=args.min_confidence,
-                       by_month=args.by_month, ocr=not args.no_ocr, ocr_all=args.ocr_all)
+                       by_month=args.by_month, ocr=not args.no_ocr, ocr_all=args.ocr_all,
+                       lock_sensitive=args.lock_sensitive)
+    if args.lock_sensitive:
+        from .vault import Vault
+
+        if not Vault(dest).exists():
+            print(f"--lock-sensitive needs a locked folder: localsort lock-setup {dest}",
+                  file=sys.stderr)
+            return 2
+        if not args.move:
+            print("Note: with copying, the unencrypted original of each locked photo stays in "
+                  "the watched folder. Add --move so only the encrypted copy remains.")
     try:
         watcher = Watcher(sources, dest, clf, opts, settle=args.settle)
     except (NotADirectoryError, ValueError) as e:
@@ -124,6 +144,8 @@ def _cmd_watch(args) -> int:
             print(f"{when}  {r.source.name}: skipped ({r.error})", flush=True)
         elif r.action == "skipped-duplicate":
             print(f"{when}  {r.source.name}: already in the library", flush=True)
+        elif r.locked:
+            print(f"{when}  {r.source.name} -> locked folder (encrypted)", flush=True)
         else:
             rel = r.dest.relative_to(library) if r.dest.is_relative_to(library) else r.dest
             note = ""
@@ -146,6 +168,187 @@ def _cmd_watch(args) -> int:
           "Everything stays on this computer. Press Ctrl+C to stop.", flush=True)
     total = watcher.run(interval=args.interval, progress=show)
     print(f"\nStopped. Sorted {total} photo(s) this session.")
+    return 0
+
+
+def _ask_secret(prompt: str) -> str:
+    import getpass
+
+    return getpass.getpass(prompt)
+
+
+def _open_vault(library: Path, use_recovery: bool = False):
+    """Ask for the passphrase (or recovery key) and unlock. None if it fails."""
+    from .vault import Vault, VaultError
+
+    vault = Vault(library)
+    if not vault.exists():
+        print("This library has no locked folder yet. Set one up with:\n"
+              f"  localsort lock-setup {library}", file=sys.stderr)
+        return None
+    try:
+        if use_recovery:
+            return vault.unlock(recovery_key=_ask_secret("Recovery key: "))
+        return vault.unlock(_ask_secret("Passphrase for the locked folder: "))
+    except VaultError as e:
+        print(e, file=sys.stderr)
+        return None
+
+
+def _report_lock(result: dict, library: Path) -> None:
+    for p in result["still_unlocked"]:
+        print(f"    Note: an unlocked copy or very similar photo still exists: {p}")
+
+
+def _cmd_lock_setup(args) -> int:
+    privacy.enable_offline_mode()
+    from .vault import Vault, VaultError
+
+    from .organizer import Index
+
+    library = Path(args.dest).resolve()
+    library.mkdir(parents=True, exist_ok=True)
+    Index(library)  # works on a new, empty library too, before the first sort
+    vault = Vault(library)
+    if vault.exists():
+        print("This library already has a locked folder. "
+              "To change its passphrase: localsort lock-passphrase", file=sys.stderr)
+        return 2
+    print("Choose a passphrase for the locked folder. Photos you lock are encrypted with it.\n"
+          "A few unrelated words work well, e.g. 'velvet tractor ocean lamp'.")
+    first = _ask_secret("New passphrase: ")
+    if _ask_secret("Type it again: ") != first:
+        print("The two passphrases don't match. Nothing was set up.", file=sys.stderr)
+        return 1
+    try:
+        recovery = vault.create(first)
+    except VaultError as e:
+        print(e, file=sys.stderr)
+        return 1
+    print("\nLocked folder ready.\n")
+    print("RECOVERY KEY (shown only once):\n")
+    print(f"    {recovery}\n")
+    print("Write it down or save it in a password manager, NOT on this computer.\n"
+          "If you forget your passphrase, it's the only way to open your locked photos.\n"
+          "If both are lost, the photos cannot be recovered by anyone.")
+    return 0
+
+
+def _cmd_lock(args) -> int:
+    privacy.enable_offline_mode()
+    from .categories import SENSITIVE_CATEGORIES
+    from .organizer import lock_image
+    from .vault import Vault
+
+    index = _open_library(args.dest)
+    if index is None:
+        return 2
+    library = Path(args.dest).resolve()
+    vault = Vault(library)
+    if not vault.exists():
+        print(f"Set up the locked folder first: localsort lock-setup {args.dest}", file=sys.stderr)
+        return 2
+    targets: list[int] = []
+    if args.sensitive:
+        targets += [r["id"] for r in index.list_images() if r["category"] in SENSITIVE_CATEGORIES]
+    for name in args.photos:
+        p = Path(name)
+        p = (p if p.is_absolute() else Path.cwd() / p).resolve()
+        if not p.exists():
+            p = (library / name).resolve()
+        row = index.db.execute(
+            "SELECT id FROM images WHERE dest=? AND action IN ('copied','moved')", (str(p),)
+        ).fetchone()
+        if row is None:
+            print(f"Not a photo in this library: {name}", file=sys.stderr)
+            return 2
+        targets.append(row[0])
+    if not targets:
+        print("Nothing to lock. Name photos in the library, or use --sensitive to lock "
+              "everything in Documents.")
+        return 0
+    for image_id in dict.fromkeys(targets):
+        name = Path(index.get(image_id)["dest"]).name
+        result = lock_image(library, index, image_id, vault)
+        print(f"Locked {name}")
+        _report_lock(result, library)
+    print(f"\n{len(set(targets))} photo(s) encrypted into {vault.folder}.")
+    return 0
+
+
+def _cmd_locked(args) -> int:
+    privacy.enable_offline_mode()
+    from .organizer import locked_items
+
+    index = _open_library(args.dest)
+    if index is None:
+        return 2
+    items = locked_items(index)
+    if not items:
+        print("The locked folder is empty.")
+        return 0
+    opened = _open_vault(Path(args.dest).resolve(), args.recovery)
+    if opened is None:
+        return 1
+    for image_id, blob in items:
+        try:
+            h = opened.header(blob.read_bytes())
+            when = (h.get("taken") or "")[:10]
+            print(f"  {image_id:>5}  {h['rel_path']}  {when}")
+        except Exception as e:
+            print(f"  {image_id:>5}  (can't read: {e})")
+    print(f"\n{len(items)} locked photo(s). Move one back with: localsort unlock {args.dest} NUMBER")
+    return 0
+
+
+def _cmd_unlock(args) -> int:
+    privacy.enable_offline_mode()
+    from .organizer import locked_items, unlock_image
+
+    index = _open_library(args.dest)
+    if index is None:
+        return 2
+    items = dict(locked_items(index))
+    wanted = list(items) if args.all else args.numbers
+    if not wanted:
+        print("Name the photos to move out (numbers from `localsort locked`), or use --all.")
+        return 2
+    missing = [n for n in wanted if n not in items]
+    if missing:
+        print(f"Not in the locked folder: {', '.join(map(str, missing))}", file=sys.stderr)
+        return 2
+    opened = _open_vault(Path(args.dest).resolve(), args.recovery)
+    if opened is None:
+        return 1
+    library = Path(args.dest).resolve()
+    for n in wanted:
+        item = unlock_image(library, index, n, opened)
+        print(f"Moved out: {Path(item['dest']).relative_to(library)}")
+    return 0
+
+
+def _cmd_lock_passphrase(args) -> int:
+    privacy.enable_offline_mode()
+    from .vault import Vault, VaultError
+
+    vault = Vault(Path(args.dest))
+    if not vault.exists():
+        print("This library has no locked folder.", file=sys.stderr)
+        return 2
+    old = _ask_secret("Recovery key: " if args.recovery else "Current passphrase: ")
+    new = _ask_secret("New passphrase: ")
+    if _ask_secret("Type it again: ") != new:
+        print("The two passphrases don't match. Nothing changed.", file=sys.stderr)
+        return 1
+    try:
+        if args.recovery:
+            vault.change_passphrase(new, recovery_key=old)
+        else:
+            vault.change_passphrase(new, passphrase=old)
+    except VaultError as e:
+        print(e, file=sys.stderr)
+        return 1
+    print("Passphrase changed. Your recovery key still works.")
     return 0
 
 
@@ -421,6 +624,8 @@ def main(argv=None) -> int:
     s.add_argument("--no-ocr", action="store_true", help="don't read text from documents")
     s.add_argument("--ocr-all", action="store_true",
                    help="read text from every photo, not only documents and screenshots")
+    s.add_argument("--lock-sensitive", action="store_true",
+                   help="encrypt photos sorted into Documents into the locked folder")
     s.add_argument("-q", "--quiet", action="store_true")
     s.set_defaults(fn=_cmd_sort)
 
@@ -437,8 +642,39 @@ def main(argv=None) -> int:
     w.add_argument("--categories", help="JSON file with your own categories")
     w.add_argument("--no-ocr", action="store_true")
     w.add_argument("--ocr-all", action="store_true")
+    w.add_argument("--lock-sensitive", action="store_true",
+                   help="encrypt new photos in Documents into the locked folder (no passphrase needed)")
     w.add_argument("--once", action="store_true", help="check once and exit (for schedulers)")
     w.set_defaults(fn=_cmd_watch)
+
+    ls = sub.add_parser("lock-setup", help="set up an encrypted locked folder")
+    ls.add_argument("dest")
+    ls.set_defaults(fn=_cmd_lock_setup)
+
+    lk = sub.add_parser("lock", help="encrypt photos into the locked folder")
+    lk.add_argument("dest")
+    lk.add_argument("photos", nargs="*", help="photos in the library to lock")
+    lk.add_argument("--sensitive", action="store_true",
+                    help="lock every photo in Documents (IDs, receipts, letters)")
+    lk.set_defaults(fn=_cmd_lock)
+
+    ld = sub.add_parser("locked", help="list locked photos (asks for the passphrase)")
+    ld.add_argument("dest")
+    ld.add_argument("--recovery", action="store_true", help="use the recovery key")
+    ld.set_defaults(fn=_cmd_locked)
+
+    ul = sub.add_parser("unlock", help="move photos out of the locked folder")
+    ul.add_argument("dest")
+    ul.add_argument("numbers", nargs="*", type=int, help="numbers from `localsort locked`")
+    ul.add_argument("--all", action="store_true")
+    ul.add_argument("--recovery", action="store_true", help="use the recovery key")
+    ul.set_defaults(fn=_cmd_unlock)
+
+    lp = sub.add_parser("lock-passphrase", help="change the locked folder's passphrase")
+    lp.add_argument("dest")
+    lp.add_argument("--recovery", action="store_true",
+                    help="forgot it? use the recovery key instead of the old passphrase")
+    lp.set_defaults(fn=_cmd_lock_passphrase)
 
     u = sub.add_parser("undo", help="undo the last sort into DEST")
     u.add_argument("dest")

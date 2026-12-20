@@ -22,7 +22,7 @@ from datetime import datetime
 from pathlib import Path
 from typing import Callable
 
-from .organizer import Index, SortOptions, SortResult, find_images, sort_images
+from .organizer import Index, SortOptions, SortResult, find_images, path_key, sort_images
 
 # Downloads in progress often use these names until they finish.
 PARTIAL_SUFFIXES = (".part", ".crdownload", ".download", ".tmp", ".partial")
@@ -60,15 +60,16 @@ class Watcher:
 
     # --- bookkeeping -------------------------------------------------------
     def _seen(self, path: Path, key: tuple[int, float]) -> bool:
+        # Remembered by a fingerprint of the path, not the file name itself.
         row = self.index.db.execute(
-            "SELECT size, mtime FROM watch_seen WHERE path=?", (str(path),)
+            "SELECT size, mtime FROM watch_seen WHERE path=?", (path_key(path),)
         ).fetchone()
         return row is not None and (row[0], row[1]) == key
 
     def _remember(self, path: Path, key: tuple[int, float], status: str) -> None:
         self.index.db.execute(
             "INSERT OR REPLACE INTO watch_seen(path, size, mtime, status) VALUES (?,?,?,?)",
-            (str(path), key[0], key[1], status),
+            (path_key(path), key[0], key[1], status),
         )
 
     # --- one check -----------------------------------------------------------

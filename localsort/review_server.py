@@ -28,11 +28,15 @@ from PIL import Image, ImageOps
 
 from .duplicates import DEFAULT_SIMILARITY, find_groups, reclaimable_bytes
 from .organizer import (
-    REVIEW_FOLDER, Index, _is_within, mark_sharp, restore_image, review_image, trash_image,
+    REVIEW_FOLDER, Index, _is_within, lock_image, locked_items, mark_sharp, restore_image,
+    review_image, trash_image, unlock_image,
 )
 from .ocr import OCR_CATEGORIES, get_reader, snippet
 from .picture_search import PictureSearch
 from .quality import DEFAULT_BLUR_THRESHOLD
+from .vault import Vault, VaultError
+
+AUTO_LOCK_SECONDS = 600  # the locked folder closes again after 10 idle minutes
 
 WEB_FILES = {"": "index.html", "app.js": "app.js", "app.css": "app.css"}
 CONTENT_TYPES = {".html": "text/html; charset=utf-8", ".js": "text/javascript; charset=utf-8",
@@ -74,12 +78,111 @@ class ReviewApp:
         self._groups: list[dict] | None = None  # duplicate groups, cached until a change
         self.pictures = PictureSearch(clip) if clip is not None else None
         self._data_version = None
+        self.vault = Vault(self.dest)
+        self._open_vault = None  # OpenVault while unlocked; private key in memory only
+        self._vault_used = 0.0
+        self._locked_thumbs: dict[int, bytes] = {}
 
     def _changed(self) -> None:
         """Call (holding the lock) after any change to the library."""
         self._groups = None
         if self.pictures:
             self.pictures.invalidate()
+
+    # --- locked folder -------------------------------------------------------
+    def _opened(self):
+        """(Holding the lock.) The unlocked vault, or None. Re-locks when idle."""
+        import time
+
+        if self._open_vault is not None and time.time() - self._vault_used > AUTO_LOCK_SECONDS:
+            self._close_vault()
+        if self._open_vault is not None:
+            self._vault_used = time.time()
+        return self._open_vault
+
+    def _close_vault(self) -> None:
+        self._open_vault = None
+        self._locked_thumbs.clear()
+
+    def vault_status(self) -> dict:
+        with self.lock:
+            opened = self._opened() is not None
+            count = len(locked_items(self.index))
+        return {"set_up": self.vault.exists(), "open": opened, "count": count,
+                "auto_lock_minutes": AUTO_LOCK_SECONDS // 60}
+
+    def unlock_vault(self, passphrase: str) -> None:
+        import time
+
+        try:
+            opened = self.vault.unlock(passphrase)
+        except VaultError:
+            time.sleep(1.0)  # slow down guessing (scrypt already makes each try costly)
+            raise
+        with self.lock:
+            self._open_vault, self._vault_used = opened, time.time()
+
+    def lock_vault(self) -> None:
+        with self.lock:
+            self._close_vault()
+
+    def locked_list(self) -> dict:
+        with self.lock:
+            opened = self._opened()
+            items = locked_items(self.index)
+            if opened is None:
+                return {"open": False, "images": []}
+            out = []
+            for image_id, blob in items:
+                try:
+                    h = opened.header(blob.read_bytes())
+                except Exception:
+                    out.append({"id": image_id, "name": "(damaged locked file)", "folder": "",
+                                "locked": True, "missing": True, "has_text": False})
+                    continue
+                out.append({
+                    "id": image_id, "name": h["name"],
+                    "folder": str(Path(h["rel_path"]).parent), "category": h["category"],
+                    "taken": h.get("taken"), "has_text": bool(h.get("ocr_text")),
+                    "locked": True, "missing": False,
+                })
+        return {"open": True, "images": out}
+
+    def locked_bytes(self, image_id: int) -> tuple[dict, bytes] | None:
+        """Decrypted (header, photo) of a locked photo, or None if not locked/open."""
+        with self.lock:
+            row = self.index.db.execute(
+                "SELECT dest FROM images WHERE id=? AND action='locked'", (image_id,)).fetchone()
+            opened = self._opened()
+            if row is None or opened is None:
+                return None
+            return opened.decrypt(Path(row[0]).read_bytes())
+
+    def is_locked(self, image_id: int) -> bool:
+        with self.lock:
+            row = self.index.db.execute(
+                "SELECT 1 FROM images WHERE id=? AND action='locked'", (image_id,)).fetchone()
+        return row is not None
+
+    def lock_photo(self, image_id: int) -> list[str]:
+        if not self.vault.exists():
+            raise ValueError("Set up the locked folder first: localsort lock-setup")
+        with self.lock:
+            res = lock_image(self.dest, self.index, image_id, self.vault)
+            self._thumbs.pop(image_id, None)
+            self._changed()
+        return [str(Path(p).relative_to(self.dest)) if _is_within(Path(p), self.dest) else str(p)
+                for p in res["still_unlocked"]]
+
+    def unlock_photo(self, image_id: int) -> dict:
+        with self.lock:
+            opened = self._opened()
+            if opened is None:
+                raise PermissionError("The locked folder is closed.")
+            item = unlock_image(self.dest, self.index, image_id, opened)
+            self._locked_thumbs.pop(image_id, None)
+            self._changed()
+        return self._public(item)
 
     def _sync(self) -> None:
         """(Holding the lock.) If another program, like `localsort watch`, changed
@@ -120,6 +223,7 @@ class ReviewApp:
             },
             "blurry": blurry,
             "trash": {"count": len(trashed), "bytes": sum(t.get("size") or 0 for t in trashed)},
+            "locked": self.vault_status(),
         }
 
     def duplicates(self) -> list[dict]:
@@ -246,6 +350,11 @@ class ReviewApp:
             }
 
     def text(self, image_id: int) -> str | None:
+        if self.is_locked(image_id):
+            got = self.locked_bytes(image_id)
+            if got is None:
+                raise PermissionError("The locked folder is closed.")
+            return got[0].get("ocr_text") or ""
         with self.lock:
             if self.index.get(image_id) is None:
                 return None
@@ -297,6 +406,22 @@ class ReviewApp:
         return p if p.is_file() and _is_within(p, self.dest) else None
 
     def thumbnail(self, image_id: int) -> bytes | None:
+        if self.is_locked(image_id):
+            with self.lock:
+                if self._opened() is not None and image_id in self._locked_thumbs:
+                    return self._locked_thumbs[image_id]
+            got = self.locked_bytes(image_id)
+            if got is None:
+                raise PermissionError("The locked folder is closed.")
+            with Image.open(io.BytesIO(got[1])) as im:
+                im = ImageOps.exif_transpose(im)
+                im.thumbnail((THUMB_SIZE, THUMB_SIZE))
+                buf = io.BytesIO()
+                im.convert("RGB").save(buf, "JPEG", quality=82)
+            with self.lock:
+                if self._opened() is not None:
+                    self._locked_thumbs[image_id] = buf.getvalue()  # memory only
+            return buf.getvalue()
         if image_id in self._thumbs:
             self._thumbs.move_to_end(image_id)
             return self._thumbs[image_id]
@@ -378,6 +503,8 @@ def make_handler(app: ReviewApp, port_ref: dict):
                     if text is None:
                         return self._error(404, "no such image")
                     return self._json(200, {"text": text})
+                if rest == "api/locked":
+                    return self._json(200, {**app.locked_list(), **app.vault_status()})
                 if rest == "api/duplicates":
                     return self._json(200, {"groups": app.duplicates()})
                 if rest == "api/blurry":
@@ -397,16 +524,24 @@ def make_handler(app: ReviewApp, port_ref: dict):
                         if data is None:
                             return self._error(404, "image missing")
                         return self._send(200, data, "image/jpeg")
-                    p = app.image_path(int(raw_id))
-                    if p is None:
-                        return self._error(404, "image missing")
-                    with Image.open(p) as im:  # re-encode so any format displays
+                    if app.is_locked(int(raw_id)):
+                        got = app.locked_bytes(int(raw_id))
+                        if got is None:
+                            return self._error(403, "The locked folder is closed.")
+                        src = io.BytesIO(got[1])
+                    else:
+                        src = app.image_path(int(raw_id))
+                        if src is None:
+                            return self._error(404, "image missing")
+                    with Image.open(src) as im:  # re-encode so any format displays
                         im = ImageOps.exif_transpose(im)
                         im.thumbnail((2400, 2400))
                         buf = io.BytesIO()
                         im.convert("RGB").save(buf, "JPEG", quality=90)
                     return self._send(200, buf.getvalue(), "image/jpeg")
                 return self._error(404, "not found")
+            except PermissionError as e:
+                return self._error(403, str(e))
             except Exception as e:
                 return self._error(500, str(e))
 
@@ -438,6 +573,27 @@ def make_handler(app: ReviewApp, port_ref: dict):
                         return self._error(400, "category must be text")
                     item = app.review(int(parts[2]), category)
                     return self._json(200, {"image": item, "summary": app.summary()})
+                # api/vault/unlock {passphrase} | api/vault/lock
+                if rest == "api/vault/unlock":
+                    pw = body.get("passphrase")
+                    if not isinstance(pw, str) or not pw:
+                        return self._error(400, "Enter the passphrase.")
+                    try:
+                        app.unlock_vault(pw)
+                    except VaultError as e:
+                        return self._error(403, str(e))
+                    return self._json(200, {"summary": app.summary()})
+                if rest == "api/vault/lock":
+                    app.lock_vault()
+                    return self._json(200, {"summary": app.summary()})
+                # api/images/<id>/lock (encrypt) | unlock-file (move back out)
+                if (len(parts) == 4 and parts[:2] == ["api", "images"] and parts[2].isdigit()
+                        and parts[3] in ("lock", "unlock-file")):
+                    if parts[3] == "lock":
+                        still = app.lock_photo(int(parts[2]))
+                        return self._json(200, {"still_unlocked": still, "summary": app.summary()})
+                    item = app.unlock_photo(int(parts[2]))
+                    return self._json(200, {"image": item, "summary": app.summary()})
                 # api/images/<id>/<trash|restore|sharp>
                 if (len(parts) == 4 and parts[:2] == ["api", "images"] and parts[2].isdigit()
                         and parts[3] in ("trash", "restore", "sharp")):
@@ -460,7 +616,9 @@ def make_handler(app: ReviewApp, port_ref: dict):
                 return self._error(404, "not found")
             except KeyError:
                 return self._error(404, "no such image")
-            except (ValueError, FileNotFoundError) as e:
+            except PermissionError as e:
+                return self._error(403, str(e))
+            except (ValueError, FileNotFoundError, VaultError) as e:
                 return self._error(400, str(e))
             except Exception as e:
                 return self._error(500, str(e))

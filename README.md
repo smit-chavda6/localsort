@@ -75,6 +75,75 @@ Options:
 Running the same folder again skips images already sorted (matched by content
 hash), so duplicates aren't created.
 
+## Locked folder for IDs and private photos
+
+Encrypt sensitive photos (passports, ID cards, bank letters, private photos)
+with a passphrase. Set it up once:
+
+```bash
+localsort lock-setup ~/Pictures/Sorted
+```
+
+You choose a passphrase and get a **recovery key**, shown once. Write it down
+or keep it in a password manager, not on this computer.
+
+Lock photos from the review screen (**Move to… → Locked folder**), or from the
+command line:
+
+```bash
+localsort lock ~/Pictures/Sorted --sensitive
+```
+
+That locks everything in Documents. You can also name photos instead of using
+`--sensitive`. To lock new documents automatically as they're sorted (no
+passphrase needed for that):
+
+```bash
+localsort watch ~/Downloads ~/Pictures/Sorted --move --lock-sensitive
+```
+
+To see locked photos, open **Locked** in the review screen and enter your
+passphrase. It locks itself again after 10 minutes without activity, or when
+you click **Lock now**. From the terminal, `localsort locked` lists them and
+`localsort unlock` moves them back out. Forgot the passphrase? Run
+`localsort lock-passphrase --recovery` to set a new one with your recovery key.
+
+**What it protects:**
+
+- Each photo is encrypted with AES-256-GCM and saved under a random name in
+  `_Locked/`. Its name, folder, date and the text read from it are encrypted
+  too.
+- The index forgets everything else about it: no name, text, date or AI
+  fingerprint. Locked photos never show up in search, duplicates or the
+  other views.
+- Your passphrase is stretched with scrypt (about 128 MB of memory per
+  guess), so guessing it is slow. Any change to a locked file is detected,
+  never silently decrypted wrong.
+- Locking uses a public key, so `--lock-sensitive` works without your
+  passphrase stored anywhere.
+- The photo is opened only in memory: never written to disk, never cached by
+  the browser.
+- The watcher remembers files by a fingerprint of their path, not by name.
+
+**What it can't protect, so you know:**
+
+- **Leftover unencrypted copies.** When locking, LocalSort overwrites the
+  unencrypted file and deletes it, but SSDs and some file systems may keep old
+  data. **Backups and cloud sync** (Time Machine, iCloud Drive, OneDrive,
+  Dropbox) may already hold a copy if your library is in a synced or
+  backed-up folder. Turn on full-disk encryption (FileVault, BitLocker, LUKS)
+  for the strongest protection.
+- **The original LocalSort copied from.** Sorting copies by default, so the
+  original stays in your inbox or Downloads. LocalSort tells you when an
+  unlocked copy or a very similar shot still exists. Use `--move` with
+  `--lock-sensitive` so only the encrypted copy remains.
+- **What the index still knows.** It records that a locked photo exists, and
+  a fingerprint (SHA-256) of its file content. That fingerprint is how
+  LocalSort avoids re-importing an unencrypted copy of the same file.
+- **While it's open,** the key is in the review screen's memory.
+- **If you lose both** the passphrase and the recovery key, the photos can't
+  be recovered by anyone, including you.
+
 ## Watch folders: sort new photos automatically
 
 Leave LocalSort running and it sorts photos as they arrive:
@@ -335,6 +404,6 @@ python -m pytest -q
 Built so far: auto-categorization, smart folders, local-only mode, review
 screen that learns from corrections, duplicate and blur detection with a
 recoverable trash, on-device OCR with text search, search by what's in the
-picture, watch folders. Next, in order: a locked folder for
-sensitive images, and on-device face grouping. A cloud mode, if ever added,
+picture, watch folders, an encrypted locked folder. Next: on-device face
+grouping. A cloud mode, if ever added,
 will be opt-in per folder and off by default.

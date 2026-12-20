@@ -8,6 +8,7 @@ uploaded.
 from __future__ import annotations
 
 import hashlib
+import os
 import json
 import shutil
 import sqlite3
@@ -54,6 +55,8 @@ class SortResult:
     learned: bool = False  # category came from your past corrections
     text_chars: int = 0  # how much text OCR read from it (0 = none or not read)
     filed_by_text: bool = False  # moved to Documents/Screenshots because it's mostly text
+    locked: bool = False  # encrypted into the locked folder right after sorting
+    still_unlocked: list = field(default_factory=list)  # other copies to deal with
 
 
 @dataclass
@@ -66,6 +69,7 @@ class SortOptions:
     recursive: bool = True
     ocr: bool = True  # read text from Documents, Screenshots and unsure photos
     ocr_all: bool = False  # read text from every photo (slower)
+    lock_sensitive: bool = False  # encrypt photos sorted into Documents straight away
 
 
 @dataclass
@@ -76,7 +80,8 @@ class RunSummary:
     def counts(self) -> dict[str, int]:
         out: dict[str, int] = {}
         for r in self.results:
-            key = r.category if r.action not in ("error",) else "Errors"
+            key = "Locked (encrypted)" if r.locked else (
+                r.category if r.action not in ("error",) else "Errors")
             out[key] = out.get(key, 0) + 1
         return dict(sorted(out.items()))
 
@@ -147,6 +152,9 @@ class Index:
         # Shared across the review server's threads, which take turns via a lock.
         # timeout: the watcher and the review screen may write at the same time.
         self.db = sqlite3.connect(d / "index.sqlite", check_same_thread=False, timeout=15)
+        # Overwrite deleted data (e.g. text from a photo you locked) with zeros
+        # instead of leaving it in unused parts of the file.
+        self.db.execute("PRAGMA secure_delete = ON")
         self.db.executescript(
             """
             CREATE TABLE IF NOT EXISTS images (
@@ -437,8 +445,16 @@ def sort_images(
     # None if OCR isn't installed: sorting still works. Also used in a dry run
     # (reading changes nothing), so the preview matches the real result.
     reader = get_reader() if opts.ocr else None
+    vault = None
+    if opts.lock_sensitive and not opts.dry_run:
+        from .vault import Vault
+
+        vault = Vault(dest)
+        if not vault.exists():
+            raise ValueError("--lock-sensitive needs a locked folder: run `localsort lock-setup` first.")
 
     for batch in _batched(images, opts.batch_size):
+        to_lock: list[tuple[SortResult, int]] = []
         loaded, ok_paths = [], []
         for p in batch:
             try:
@@ -505,14 +521,28 @@ def sort_images(
                                            getattr(pred, "embedding", None), quality)
                         if text is not None:
                             index.set_text(new_id, text)
+                        if vault and category in SENSITIVE_CATEGORIES:
+                            to_lock.append((r, new_id))
             except Exception as e:
                 r.action, r.error = "error", str(e)
-            run.results.append(r)
-            if progress:
-                progress(r)
+            if not any(r is pending for pending, _ in to_lock):
+                run.results.append(r)
+                if progress:
+                    progress(r)
             im.close()
         if index:
             index.commit()
+        # Encrypt sensitive photos once their image files are closed.
+        for r, new_id in to_lock:
+            try:
+                res = lock_image(dest, index, new_id, vault)
+                r.locked, r.still_unlocked = True, res["still_unlocked"]
+                r.dest = Path(index.get(new_id)["dest"])
+            except Exception as e:
+                r.error = f"sorted, but not locked: {e}"
+            run.results.append(r)
+            if progress:
+                progress(r)
     return run
 
 
@@ -658,6 +688,134 @@ def mark_sharp(index: Index, image_id: int) -> dict:
     if item is None:
         raise KeyError(image_id)
     return item
+
+
+# --- locked folder -------------------------------------------------------------
+def path_key(path: Path | str) -> str:
+    """How the watcher remembers a file without storing its name."""
+    return "sha256:" + hashlib.sha256(str(path).encode("utf-8")).hexdigest()
+
+
+def lock_image(dest: Path, index: Index, image_id: int, vault) -> dict:
+    """Encrypt a photo into the locked folder. Needs no passphrase.
+
+    Returns {"id", "still_unlocked": [paths of other unlocked copies or very
+    similar shots you may also want to lock or delete]}."""
+    from .duplicates import DEFAULT_SIMILARITY
+
+    dest = dest.resolve()
+    item = index.get(image_id)
+    if item is None:
+        raise KeyError(image_id)
+    if item["action"] == "locked":
+        return {"id": image_id, "still_unlocked": []}
+    if item["action"] not in ("copied", "moved"):
+        raise ValueError("Restore this photo from the trash before locking it.")
+    path = Path(item["dest"])
+    if not path.is_file() or not _is_within(path, dest):
+        raise FileNotFoundError(f"File is missing: {path}")
+
+    row = index.db.execute(
+        "SELECT source, ocr_text, embedding, sha256 FROM images WHERE id=?", (image_id,)
+    ).fetchone()
+    source, ocr_text, emb_blob, sha = row
+
+    # Other unlocked copies of this photo: same content, or a near-identical shot.
+    still = [d for (d,) in index.db.execute(
+        "SELECT dest FROM images WHERE sha256=? AND id!=? AND action IN"
+        " ('copied','moved','trashed')", (sha, image_id))]
+    if emb_blob:
+        import numpy as np
+
+        v = np.frombuffer(emb_blob, dtype=np.float32)
+        v = v / max(float(np.linalg.norm(v)), 1e-12)
+        for other_id, other_emb, _ in index.live_with_embeddings():
+            if other_id == image_id or not other_emb:
+                continue
+            o = np.frombuffer(other_emb, dtype=np.float32)
+            if float(v @ o) / max(float(np.linalg.norm(o)), 1e-12) >= DEFAULT_SIMILARITY:
+                still.append(index.get(other_id)["dest"])
+    if source and Path(source).is_file() and Path(source) != path and item["action"] == "copied":
+        try:
+            if file_sha256(Path(source)) == sha:
+                still.append(source)  # the original LocalSort copied from
+        except OSError:
+            pass
+
+    header = {
+        "name": path.name,
+        "rel_path": str(path.relative_to(dest)),
+        "category": item["category"],
+        "taken": item["taken"],
+        "source": source,
+        "ocr_text": ocr_text,
+        "action": item["action"],
+        "reviewed": item["reviewed"],
+    }
+    blob = vault.encrypt(path.read_bytes(), header)
+    target = vault.new_file_path()
+    tmp = target.with_suffix(".part")
+    with open(tmp, "wb") as f:
+        f.write(blob)
+        f.flush()
+        os.fsync(f.fileno())
+    tmp.replace(target)
+
+    from .vault import best_effort_erase
+
+    best_effort_erase(path)
+    _remove_empty_parents(path.parent, dest)
+    # Keep only what's needed to know a locked photo exists and to skip
+    # re-importing the same file: no name, folder, date, text or fingerprint.
+    index.db.execute(
+        "UPDATE images SET action='locked', dest=?, source=NULL, category='_Locked',"
+        " taken=NULL, scores='{}', ocr_text=NULL, ocr_norm=NULL, ocr_done=1,"
+        " embedding=NULL, corrected_from=NULL, sharpness=NULL, width=NULL, height=NULL,"
+        " size=NULL, trashed_from=NULL, learned=0, filed_by_text=0 WHERE id=?",
+        (str(target), image_id),
+    )
+    if source:
+        index.db.execute("DELETE FROM watch_seen WHERE path IN (?, ?)",
+                         (source, path_key(source)))
+    index.db.execute("DELETE FROM not_duplicates WHERE a=? OR b=?", (image_id, image_id))
+    index.commit()
+    return {"id": image_id, "still_unlocked": sorted(set(still))}
+
+
+def locked_items(index: Index) -> list[tuple[int, Path]]:
+    return [(i, Path(d)) for i, d in index.db.execute(
+        "SELECT id, dest FROM images WHERE action='locked' ORDER BY id")]
+
+
+def unlock_image(dest: Path, index: Index, image_id: int, opened) -> dict:
+    """Decrypt a locked photo back to where it was. Needs the unlocked vault."""
+    from .ocr import normalize
+
+    dest = dest.resolve()
+    row = index.db.execute(
+        "SELECT dest, action FROM images WHERE id=?", (image_id,)).fetchone()
+    if row is None:
+        raise KeyError(image_id)
+    if row[1] != "locked":
+        return index.get(image_id)
+    blob_path = Path(row[0])
+    header, data = opened.decrypt(blob_path.read_bytes())
+    target = unique_path(dest / header["rel_path"])
+    if not _is_within(target, dest):
+        raise ValueError("Locked photo has an invalid location.")
+    target.parent.mkdir(parents=True, exist_ok=True)
+    target.write_bytes(data)
+    text = header.get("ocr_text")
+    index.db.execute(
+        "UPDATE images SET action=?, dest=?, source=?, category=?, taken=?, ocr_text=?,"
+        " ocr_norm=?, ocr_done=?, size=?, reviewed=? WHERE id=?",
+        (header.get("action") or "copied", str(target), header.get("source"),
+         header["category"], header.get("taken"), text, normalize(text) if text else None,
+         int(text is not None), len(data), int(bool(header.get("reviewed"))), image_id),
+    )
+    index.commit()
+    blob_path.unlink(missing_ok=True)
+    return index.get(image_id)
 
 
 def undo_last(dest: Path) -> tuple[int, int]:
