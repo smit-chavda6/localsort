@@ -1,5 +1,6 @@
 """Command line interface.
 
+    localsort start                      # the easy way: guided, then opens the review screen
     localsort setup                      # one-time model download (only online step)
     localsort sort ~/Pictures/Inbox ~/Pictures/Sorted [--move] [--dry-run]
     localsort undo ~/Pictures/Sorted
@@ -499,6 +500,16 @@ def _cmd_export(args) -> int:
     return 0
 
 
+def _cmd_start(args) -> int:
+    from .start import main as start_main
+
+    try:
+        return start_main(reset=args.reset, open_browser=not args.no_browser)
+    except (KeyboardInterrupt, EOFError):
+        print("\nBye.")
+        return 0
+
+
 def _cmd_undo(args) -> int:
     privacy.enable_offline_mode()
     from .organizer import undo_last
@@ -758,6 +769,11 @@ def main(argv=None) -> int:
     p = argparse.ArgumentParser(prog="localsort", description="Private, offline photo sorter.")
     p.add_argument("--model-dir", type=Path, default=None, help="where model files live")
     sub = p.add_subparsers(dest="cmd", required=True)
+
+    st = sub.add_parser("start", help="the easy way: sort new photos, then open the review screen")
+    st.add_argument("--reset", action="store_true", help="choose your folders again")
+    st.add_argument("--no-browser", action="store_true", help="just print the link")
+    st.set_defaults(fn=_cmd_start)
 
     sub.add_parser("setup", help="download the AI model once").set_defaults(fn=_cmd_setup)
     sub.add_parser("privacy-check", help="prove the network is blocked").set_defaults(

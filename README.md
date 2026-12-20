@@ -33,19 +33,52 @@ turn on face grouping). It only downloads; it sends nothing about you or your
 images. After that you can
 unplug the internet for good.
 
-## Install
+## Install (the easy way)
 
-Requires Python 3.10 or newer.
+1. **Get LocalSort:** on the GitHub page, click **Code → Download ZIP**, then
+   unzip it (for example into Downloads).
+2. **You need Python 3.10 or newer.** The installer checks and tells you how
+   to get it if it's missing:
+   - **Windows:** `winget install Python.Python.3.12`, or python.org. Tick
+     "Add python.exe to PATH".
+   - **Mac:** python.org.
+   - **Linux:** usually already installed.
+3. **Run the installer:**
+   - **Windows:** open the unzipped folder, then `install`, and double-click
+     **install.bat**.
+   - **Mac or Linux:** open Terminal and run the command below (adjust the
+     folder name if yours is different).
+
+   ```bash
+   sh ~/Downloads/localsort-main/install/install.sh
+   ```
+
+   It installs LocalSort into its own folder (`~/.localsort/app`), so nothing
+   else on your computer changes. It downloads the AI models once (about
+   190 MB, plus about 250 MB of Python packages) and puts a **LocalSort**
+   shortcut on your Desktop. iPhone photos (HEIC) are supported.
+4. **Double-click LocalSort.** The first time, it asks which folder has your
+   photos and where the sorted copy should go. Press Enter to accept the
+   suggestions. It then sorts your photos and opens the review screen in your
+   browser. Each time you open it again, it sorts new photos only. It
+   **copies**, so your original photos are never moved or changed. To choose
+   different folders, run `localsort start --reset`.
+
+To uninstall, run `install/uninstall.bat` (Windows) or
+`sh install/uninstall.sh` (Mac/Linux). It removes the app and its shortcuts,
+never your photos.
+
+### Install by hand (for developers)
+
+Requires Python 3.10 or newer:
 
 ```bash
-pip install .
+pip install ".[heic]"
 ```
 
 ```bash
 localsort setup
 ```
-
-For iPhone HEIC photos, also run `pip install ".[heic]"`.
 
 ## Use
 
