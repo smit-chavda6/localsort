@@ -36,6 +36,7 @@ from .picture_search import PictureSearch
 from .quality import DEFAULT_BLUR_THRESHOLD
 from .vault import Vault, VaultError
 from . import faces as face_data
+from . import export as exporter
 
 AUTO_LOCK_SECONDS = 600  # the locked folder closes again after 10 idle minutes
 
@@ -250,6 +251,33 @@ class ReviewApp:
             buf = io.BytesIO()
             crop.save(buf, "JPEG", quality=85)  # made in memory, never saved
         return buf.getvalue()
+
+    # --- export -------------------------------------------------------------------
+    def export_items(self, query: dict) -> tuple[list[dict], str, bool]:
+        """Photos for an export link's filters, a label for the file name, keep_location."""
+        get = lambda k: (query.get(k) or [None])[0]
+        folder, person, q, year = get("folder"), get("person"), get("q"), get("year")
+        keep = get("keep_location") == "1"
+        person_id = int(person) if person and person.isdigit() else None
+        y = int(year) if year and year.isdigit() else None
+        with self.lock:
+            face_data.ensure_tables(self.index.db)
+            items = exporter.select(self.index, [folder] if folder else None, y, person_id,
+                                    q[:200] if q else None, self.pictures.clip if self.pictures else None)
+            label = folder or "All photos"
+            if person_id is not None:
+                row = self.index.db.execute("SELECT name FROM people WHERE id=?",
+                                            (person_id,)).fetchone()
+                label = (row[0] if row and row[0] else f"Person {person_id}")
+            if q:
+                label = f"Search {q}"
+        return items, label, keep
+
+    def export_preview(self, query: dict) -> dict:
+        items, label, keep = self.export_items(query)
+        info = exporter.preview(items, keep)
+        info.pop("left_out", None)  # full paths stay on the server side
+        return {**info, "label": label, "keep_location": keep}
 
     def _sync(self) -> None:
         """(Holding the lock.) If another program, like `localsort watch`, changed
@@ -538,6 +566,27 @@ def make_handler(app: ReviewApp, port_ref: dict):
             if self.command != "HEAD":
                 self.wfile.write(body)
 
+        def _send_zip(self, query):
+            import re
+
+            items, label, keep = app.export_items(query)
+            if not keep:
+                left = set(exporter.preview(items, False)["left_out"])
+                items = [i for i in items if i["dest"] not in left]
+            safe = re.sub(r"[^A-Za-z0-9 ._-]+", "", label).strip()[:60] or "photos"
+            self.send_response(200)
+            self.send_header("Content-Type", "application/zip")
+            self.send_header("Content-Disposition", f'attachment; filename="LocalSort - {safe}.zip"')
+            for k, v in SECURITY_HEADERS.items():
+                self.send_header(k, v)
+            self.send_header("Connection", "close")
+            self.end_headers()
+            if self.command == "HEAD":
+                return
+            # Built while it's sent: no temporary copy of your photos is written anywhere.
+            exporter.write_zip(items, app.dest, self.wfile, keep_location=keep)
+            self.close_connection = True
+
         def _json(self, code: int, obj):
             self._send(code, json.dumps(obj).encode(), "application/json")
 
@@ -582,6 +631,10 @@ def make_handler(app: ReviewApp, port_ref: dict):
                     if text is None:
                         return self._error(404, "no such image")
                     return self._json(200, {"text": text})
+                if rest == "api/export-preview":
+                    return self._json(200, app.export_preview(query))
+                if rest == "export.zip":
+                    return self._send_zip(query)
                 if rest == "api/people":
                     return self._json(200, app.people())
                 if len(parts) == 3 and parts[:2] == ["api", "people"] and parts[2].isdigit():

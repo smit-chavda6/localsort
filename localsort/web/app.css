@@ -171,6 +171,8 @@ main { padding: 20px 24px 60px; min-width: 0; }
 .group-foot { display: flex; align-items: center; justify-content: flex-end; gap: 10px; margin-top: 12px; }
 .group-foot .muted { margin-right: auto; }
 
+.export-btn { float: right; margin-left: 8px; }
+.check { display: flex; gap: 8px; align-items: center; margin: 4px 0; }
 .new-photos {
   float: right; background: var(--accent-soft); color: var(--accent); border-color: transparent;
 }

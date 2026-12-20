@@ -620,9 +620,70 @@ async function load() {
   renderGrid();
 }
 
+// ---------------------------------------------------------------- export
+function exportQuery() {
+  const q = new URLSearchParams();
+  if (state.view === "category") q.set("folder", state.category);
+  else if (state.view === "person") q.set("person", String(state.personId));
+  else if (state.view === "search") q.set("q", state.query);
+  else if (state.view !== "all") return null;
+  return q;
+}
+
+function updateExportButton() {
+  const q = exportQuery();
+  const empty = state.view === "category" && state.category === state.summary?.review_folder;
+  $("export-btn").hidden = !q || empty;
+}
+
+async function openExport(keep = $("export-keep").checked) {
+  const q = exportQuery();
+  if (!q) return;
+  if (keep) q.set("keep_location", "1");
+  try {
+    const info = await api(`api/export-preview?${q}`);
+    $("export-title").textContent = `Export \u201c${info.label}\u201d as ZIP`;
+    $("export-summary").textContent = info.files
+      ? `${info.files} photo${info.files === 1 ? "" : "s"}, about ${bytes(info.bytes)}. `
+        + "The ZIP is saved to your Downloads folder, on this computer."
+      : "No photos to export here.";
+    const notes = [];
+    if (!keep && info.with_location) {
+      notes.push(info.with_location === 1
+        ? "1 photo records where it was taken. That will be removed (the picture itself doesn't change)."
+        : `${info.with_location} photos record where they were taken. That will be removed `
+          + "(the pictures themselves don't change).");
+    }
+    if (info.left_out_names.length) {
+      notes.push(`Left out because their location can't be removed without re-saving them: `
+        + `${info.left_out_names.join(", ")}. Tick the box above to include them as they are.`);
+    }
+    if (keep && info.with_location) {
+      notes.push("Locations will be kept. Anyone you share this ZIP with can see where the photos were taken.");
+    }
+    notes.push("Locked photos are never exported.");
+    $("export-note").textContent = notes.join(" ");
+    $("export-go").disabled = !info.files;
+    $("export-go").dataset.href = `export.zip?${q}`;
+    if (!$("exportbox").open) $("exportbox").showModal();
+  } catch (e) { toast(e.message, true); }
+}
+
+$("export-btn").addEventListener("click", () => { $("export-keep").checked = false; openExport(false); });
+$("export-keep").addEventListener("change", () => openExport());
+$("export-go").addEventListener("click", () => {
+  const a = el("a", { href: $("export-go").dataset.href, download: "" });
+  document.body.append(a);
+  a.click();
+  a.remove();
+  $("exportbox").close();
+  toast("Preparing your ZIP… it will appear in Downloads");
+});
+
 function rememberTotal(s) {
   knownTotal = s.total + s.trash.count;
   $("new-photos").hidden = true;
+  updateExportButton();
 }
 
 function setView(view, category = null) {

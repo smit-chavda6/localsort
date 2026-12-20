@@ -43,6 +43,7 @@
   <main>
     <div class="toolbar">
       <button class="btn new-photos" id="new-photos" hidden>New photos were sorted · Show them</button>
+      <button class="btn export-btn" id="export-btn" hidden>Export ZIP</button>
       <h1 id="view-title">Needs review</h1>
       <p class="hint" id="view-hint"></p>
       <p class="keys" id="keys"><kbd>←</kbd><kbd>→</kbd> move · <kbd>Enter</kbd> confirm · <kbd>1</kbd>–<kbd>3</kbd> pick suggestion · <kbd>Space</kbd> enlarge</p>
@@ -82,6 +83,17 @@
   <form method="dialog" class="row">
     <button class="btn" type="button" id="textbox-copy">Copy text</button>
     <button class="btn primary">Close</button>
+  </form>
+</dialog>
+
+<dialog id="exportbox" class="textbox" aria-labelledby="export-title">
+  <div class="textbox-head"><strong id="export-title">Export as ZIP</strong></div>
+  <p id="export-summary"></p>
+  <label class="check"><input type="checkbox" id="export-keep"> Keep where photos were taken (GPS location)</label>
+  <p class="muted small" id="export-note"></p>
+  <form method="dialog" class="row">
+    <button class="btn ghost" value="cancel">Cancel</button>
+    <button class="btn primary" type="button" id="export-go">Download ZIP</button>
   </form>
 </dialog>
 

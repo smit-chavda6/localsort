@@ -77,6 +77,37 @@ Options:
 Running the same folder again skips images already sorted (matched by content
 hash), so duplicates aren't created.
 
+## Export as ZIP
+
+Save a folder, a year, a person or a search as a ZIP, for example to share or
+back up:
+
+```bash
+localsort export ~/Pictures/Sorted ~/Desktop/food.zip --folder Food
+```
+
+```bash
+localsort export ~/Pictures/Sorted ~/Desktop/amira-2024.zip --person Amira --year 2024
+```
+
+Or click **Export ZIP** on a folder, person, search or All photos in the
+review screen. It shows what will be included first, then saves to your
+Downloads folder. The ZIP mirrors your library (`Food/2024/photo.jpg`).
+
+- **Your location is removed by default.** Phone photos usually record where
+  they were taken, often your home. For JPEGs only that bit of the file's
+  header is removed; the picture itself isn't re-saved, so it stays
+  byte-for-byte identical. The date and camera details are kept. PNGs are
+  re-saved losslessly, with identical pixels. Other formats with a location
+  (HEIC, WebP, TIFF) can't be cleaned without re-saving, so they're left out
+  and you're told. Add `--keep-location` (or tick the box) to keep
+  everything as is.
+- Your library itself is never changed. Only the exported copies are cleaned.
+- **Locked photos are never exported.** A normal ZIP would undo their
+  encryption.
+- Nothing is uploaded. Syncing to Google Drive or Dropbox is deliberately not
+  built in; you decide where a ZIP goes.
+
 ## People: group photos by face
 
 Off until you turn it on. Find faces and group them by person:
@@ -455,5 +486,6 @@ python -m pytest -q
 Built so far: auto-categorization, smart folders, local-only mode, review
 screen that learns from corrections, duplicate and blur detection with a
 recoverable trash, on-device OCR with text search, search by what's in the
-picture, watch folders, an encrypted locked folder, on-device face grouping. A cloud mode, if ever added,
+picture, watch folders, an encrypted locked folder, on-device face grouping,
+ZIP export with location removal. A cloud mode, if ever added,
 will be opt-in per folder and off by default.

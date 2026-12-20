@@ -9,6 +9,7 @@
     localsort blurry ~/Pictures/Sorted
     localsort search ~/Pictures/Sorted red car
     localsort empty-trash ~/Pictures/Sorted
+    localsort export ~/Pictures/Sorted ~/Desktop/food.zip --folder Food
     localsort privacy-check
 """
 
@@ -444,6 +445,60 @@ def _cmd_recheck(args) -> int:
     return 0
 
 
+def _cmd_export(args) -> int:
+    privacy.enable_offline_mode()
+    from .export import preview, select, write_zip
+    from .faces import ensure_tables, people_named
+    from .model import LazyClip
+
+    index = _open_library(args.dest)
+    if index is None:
+        return 2
+    out = Path(args.zip)
+    if out.suffix.lower() != ".zip":
+        out = out.with_suffix(out.suffix + ".zip") if out.suffix else out.with_suffix(".zip")
+    if out.exists() and not args.force:
+        print(f"{out} already exists. Use --force to replace it.", file=sys.stderr)
+        return 2
+    person_id = None
+    if args.person:
+        ensure_tables(index.db)
+        matches = people_named(index, args.person)
+        if len(matches) != 1:
+            names = ", ".join(p["name"] for p in matches) or "nobody"
+            print(f"--person {args.person!r} matches {names}. Use a name from People.",
+                  file=sys.stderr)
+            return 2
+        person_id = matches[0]["id"]
+    clip = LazyClip.create(args.model_dir) if args.search else None
+    items = select(index, args.folder, args.year, person_id, args.search, clip)
+    if not items:
+        print("No photos match. (Locked photos are never exported.)")
+        return 1
+    info = preview(items, args.keep_location)
+    library = Path(args.dest).resolve()
+    left_out = set(info["left_out"])
+    items = [i for i in items if i["dest"] not in left_out]
+
+    def show(n, total):
+        if n == total or n % 50 == 0:
+            print(f"  {n}/{total}", end="\r" if n < total else "\n", flush=True)
+
+    out.parent.mkdir(parents=True, exist_ok=True)
+    tmp = out.with_suffix(".zip.part")
+    stats = write_zip(items, library, tmp, args.keep_location, show)
+    tmp.replace(out)
+    print(f"Exported {stats.files} photo(s), {_size(stats.bytes)}, to {out}")
+    if not args.keep_location:
+        print(f"Removed the location from {stats.location_removed} photo(s); "
+              "the pictures themselves are unchanged.")
+    for name in info["left_out_names"] + stats.skipped_location:
+        print(f"  Left out {name}: it has a location that can't be removed without "
+              "re-saving it. Use --keep-location to include it as is.")
+    print("Locked photos are never exported.")
+    return 0
+
+
 def _cmd_undo(args) -> int:
     privacy.enable_offline_mode()
     from .organizer import undo_last
@@ -777,6 +832,18 @@ def main(argv=None) -> int:
     lp.add_argument("--recovery", action="store_true",
                     help="forgot it? use the recovery key instead of the old passphrase")
     lp.set_defaults(fn=_cmd_lock_passphrase)
+
+    ex = sub.add_parser("export", help="save photos as a ZIP (locations removed by default)")
+    ex.add_argument("dest")
+    ex.add_argument("zip", help="where to save the ZIP, e.g. ~/Desktop/holiday.zip")
+    ex.add_argument("--folder", action="append", help="only this folder (repeatable)")
+    ex.add_argument("--year", type=int, help="only photos taken in this year")
+    ex.add_argument("--person", help="only photos of this person (a name from People)")
+    ex.add_argument("--search", help="only photos found by this search")
+    ex.add_argument("--keep-location", action="store_true",
+                    help="keep GPS locations in the photos (not recommended when sharing)")
+    ex.add_argument("--force", action="store_true", help="replace the ZIP if it exists")
+    ex.set_defaults(fn=_cmd_export)
 
     rc = sub.add_parser("recheck", help="move photos with no text out of Documents/Screenshots")
     rc.add_argument("dest")
