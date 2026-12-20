@@ -73,12 +73,21 @@ class ReviewApp:
         self.blur_threshold = blur_threshold
         self._groups: list[dict] | None = None  # duplicate groups, cached until a change
         self.pictures = PictureSearch(clip) if clip is not None else None
+        self._data_version = None
 
     def _changed(self) -> None:
         """Call (holding the lock) after any change to the library."""
         self._groups = None
         if self.pictures:
             self.pictures.invalidate()
+
+    def _sync(self) -> None:
+        """(Holding the lock.) If another program, like `localsort watch`, changed
+        the library, drop cached results so they're rebuilt."""
+        v = self.index.db.execute("PRAGMA data_version").fetchone()[0]
+        if v != self._data_version:
+            self._data_version = v
+            self._changed()
 
     def _duplicate_groups(self) -> list[dict]:
         # Caller holds the lock.
@@ -89,6 +98,7 @@ class ReviewApp:
     # --- data --------------------------------------------------------------
     def summary(self) -> dict:
         with self.lock:
+            self._sync()
             counts = self.index.category_counts()
             groups = self._duplicate_groups()
             blurry = len(self.index.blurry(self.blur_threshold))
@@ -114,6 +124,7 @@ class ReviewApp:
 
     def duplicates(self) -> list[dict]:
         with self.lock:
+            self._sync()
             groups = self._duplicate_groups()
         return [
             {"kind": g["kind"], "keep": g["keep"], "images": [self._public(i) for i in g["items"]]}
@@ -206,6 +217,7 @@ class ReviewApp:
     def search(self, query: str) -> dict:
         """Text matches first, then photos that look like the words, then weaker guesses."""
         with self.lock:
+            self._sync()
             text_hits = []
             for item, words in self.index.search(query):
                 pub = self._public(item)

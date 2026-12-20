@@ -3,6 +3,7 @@
     localsort setup                      # one-time model download (only online step)
     localsort sort ~/Pictures/Inbox ~/Pictures/Sorted [--move] [--dry-run]
     localsort undo ~/Pictures/Sorted
+    localsort watch ~/Downloads ~/Pictures/Sorted   # keep sorting new photos
     localsort review ~/Pictures/Sorted   # check and correct categories in your browser
     localsort duplicates ~/Pictures/Sorted
     localsort blurry ~/Pictures/Sorted
@@ -86,6 +87,65 @@ def _cmd_sort(args) -> int:
         print(f"  {cat:<14} {n}")
     if not args.dry_run:
         print(f"Index saved locally in {dest.resolve() / '.localsort'}")
+    return 0
+
+
+def _cmd_watch(args) -> int:
+    privacy.enable_offline_mode()  # before any model or image is loaded
+    from datetime import datetime
+
+    from .categories import load_categories
+    from .model import ClipClassifier
+    from .organizer import SortOptions
+    from .watch import Watcher
+
+    if len(args.folders) < 2:
+        print("Give at least one folder to watch, then the library folder, e.g.\n"
+              "  localsort watch ~/Downloads ~/Pictures/Sorted", file=sys.stderr)
+        return 2
+    *sources, dest = (Path(f) for f in args.folders)
+    try:
+        clf = ClipClassifier(load_categories(args.categories), args.model_dir)
+    except FileNotFoundError as e:
+        print(e, file=sys.stderr)
+        return 2
+    opts = SortOptions(move=args.move, min_confidence=args.min_confidence,
+                       by_month=args.by_month, ocr=not args.no_ocr, ocr_all=args.ocr_all)
+    try:
+        watcher = Watcher(sources, dest, clf, opts, settle=args.settle)
+    except (NotADirectoryError, ValueError) as e:
+        print(e, file=sys.stderr)
+        return 2
+    library = watcher.dest
+
+    def show(r):
+        when = f"{datetime.now():%H:%M:%S}"
+        if r.action == "error":
+            print(f"{when}  {r.source.name}: skipped ({r.error})", flush=True)
+        elif r.action == "skipped-duplicate":
+            print(f"{when}  {r.source.name}: already in the library", flush=True)
+        else:
+            rel = r.dest.relative_to(library) if r.dest.is_relative_to(library) else r.dest
+            note = ""
+            if r.filed_by_text:
+                note = "  (filed by its text)"
+            elif r.learned:
+                note = "  (learned from your reviews)"
+            print(f"{when}  {r.source.name} -> {rel}  {r.confidence:.0%}{note}", flush=True)
+
+    if args.once:
+        done = watcher.scan_once(show)
+        # A single pass shouldn't wait for "still arriving" files: report them.
+        if watcher._pending:
+            print(f"{len(watcher._pending)} file(s) still arriving; run again to sort them.")
+        print(f"Sorted {sum(r.action in ('copied', 'moved') for r in done)} photo(s).")
+        return 0
+    names = ", ".join(str(s) for s in watcher.sources)
+    print(f"Watching {names}")
+    print(f"Sorting new photos into {library} ({'moving' if args.move else 'copying'} them). "
+          "Everything stays on this computer. Press Ctrl+C to stop.", flush=True)
+    total = watcher.run(interval=args.interval, progress=show)
+    print(f"\nStopped. Sorted {total} photo(s) this session.")
     return 0
 
 
@@ -363,6 +423,22 @@ def main(argv=None) -> int:
                    help="read text from every photo, not only documents and screenshots")
     s.add_argument("-q", "--quiet", action="store_true")
     s.set_defaults(fn=_cmd_sort)
+
+    w = sub.add_parser("watch", help="keep sorting new photos as they arrive in folders")
+    w.add_argument("folders", nargs="+", metavar="FOLDER",
+                   help="one or more folders to watch, then the library folder last")
+    w.add_argument("--move", action="store_true", help="move instead of copy (default: copy)")
+    w.add_argument("--interval", type=float, default=10.0,
+                   help="seconds between checks (default 10)")
+    w.add_argument("--settle", type=float, default=5.0,
+                   help="seconds a new file must stay unchanged before sorting (default 5)")
+    w.add_argument("--min-confidence", type=float, default=0.35)
+    w.add_argument("--by-month", action="store_true")
+    w.add_argument("--categories", help="JSON file with your own categories")
+    w.add_argument("--no-ocr", action="store_true")
+    w.add_argument("--ocr-all", action="store_true")
+    w.add_argument("--once", action="store_true", help="check once and exit (for schedulers)")
+    w.set_defaults(fn=_cmd_watch)
 
     u = sub.add_parser("undo", help="undo the last sort into DEST")
     u.add_argument("dest")

@@ -395,6 +395,7 @@ async function load() {
     state.groups = data.groups || [];
     state.images = data.images || [];
     state.results = state.view === "search" ? data : null;
+    rememberTotal(summary);
     renderSummary();
     renderGrid();
     return;
@@ -404,8 +405,14 @@ async function load() {
   const [summary, list] = await Promise.all([api("api/summary"), api(`api/images?${q}`)]);
   state.summary = summary;
   state.images = list.images;
+  rememberTotal(summary);
   renderSummary();
   renderGrid();
+}
+
+function rememberTotal(s) {
+  knownTotal = s.total + s.trash.count;
+  $("new-photos").hidden = true;
 }
 
 function setView(view, category = null) {
@@ -501,6 +508,27 @@ document.addEventListener("keydown", (e) => {
 for (const v of ["todo", "all", "duplicates", "blurry", "trash"]) {
   $(`nav-${v}`).addEventListener("click", () => { $("search-input").value = ""; setView(v); });
 }
+
+// Photos added by `localsort watch` while this page is open: offer to show them,
+// rather than reshuffling the page under your cursor.
+let knownTotal = null;
+async function checkForNew() {
+  if (document.hidden || busy) return;
+  try {
+    const s = await api("api/summary");
+    const total = s.total + s.trash.count;
+    if (knownTotal !== null && total > knownTotal) {
+      const n = total - knownTotal;
+      $("new-photos").textContent = `${n} new photo${n > 1 ? "s" : ""} sorted · Show`;
+      $("new-photos").hidden = false;
+    }
+  } catch { /* the LocalSort window was closed; nothing to do */ }
+}
+setInterval(checkForNew, 15000);
+$("new-photos").addEventListener("click", () => {
+  $("new-photos").hidden = true;
+  load().catch((e) => toast(e.message, true));
+});
 $("search-form").addEventListener("submit", (e) => {
   e.preventDefault();
   const q = $("search-input").value.trim();

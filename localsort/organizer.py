@@ -145,7 +145,8 @@ class Index:
         d = dest / INDEX_DIR
         d.mkdir(parents=True, exist_ok=True)
         # Shared across the review server's threads, which take turns via a lock.
-        self.db = sqlite3.connect(d / "index.sqlite", check_same_thread=False)
+        # timeout: the watcher and the review screen may write at the same time.
+        self.db = sqlite3.connect(d / "index.sqlite", check_same_thread=False, timeout=15)
         self.db.executescript(
             """
             CREATE TABLE IF NOT EXISTS images (
@@ -182,6 +183,11 @@ class Index:
         ):
             if col not in have:
                 self.db.execute(f"ALTER TABLE images ADD COLUMN {col} {decl}")
+        # Files a watch folder has already handled (so it needn't re-read them).
+        self.db.execute(
+            "CREATE TABLE IF NOT EXISTS watch_seen (path TEXT PRIMARY KEY, size INTEGER,"
+            " mtime REAL, status TEXT)"
+        )
         # Pairs you said are NOT duplicates (smaller id first).
         self.db.execute(
             "CREATE TABLE IF NOT EXISTS not_duplicates (a INTEGER, b INTEGER, PRIMARY KEY (a, b))"
@@ -411,11 +417,13 @@ def sort_images(
     classifier: Classifier,
     opts: SortOptions,
     progress: Callable[[SortResult], None] | None = None,
+    files: list[Path] | None = None,
 ) -> RunSummary:
+    """Sort images from `src` (or just `files`, for watch folders) into `dest`."""
     src, dest = src.resolve(), dest.resolve()
     if not src.is_dir():
         raise NotADirectoryError(f"Source folder not found: {src}")
-    images = find_images(src, opts.recursive, exclude=dest)
+    images = files if files is not None else find_images(src, opts.recursive, exclude=dest)
     run = RunSummary(run_id=datetime.now().strftime("%Y%m%d-%H%M%S-") + uuid.uuid4().hex[:6])
     index = None if opts.dry_run else Index(dest)
     if index:

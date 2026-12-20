@@ -75,6 +75,89 @@ Options:
 Running the same folder again skips images already sorted (matched by content
 hash), so duplicates aren't created.
 
+## Watch folders: sort new photos automatically
+
+Leave LocalSort running and it sorts photos as they arrive:
+
+```bash
+localsort watch ~/Downloads ~/Pictures/Sorted
+```
+
+List several folders to watch, then the library folder last:
+
+```bash
+localsort watch ~/Downloads ~/Desktop/Screenshots ~/Pictures/Sorted
+```
+
+**Camera roll:** LocalSort runs on your computer, so point it at the folder
+your phone's photos sync to, for example iCloud Photos, Google Photos (Drive
+for desktop) or OneDrive's Camera Roll folder.
+
+- **Never touches half-finished files.** A file is sorted only once it has
+  stopped changing for a few seconds. Downloads in progress (`.part`,
+  `.crdownload`) and empty placeholder files are ignored.
+- **Copies by default**, so originals stay where they are. Add `--move` to
+  empty the watched folder instead. Photos already in the library are skipped.
+- **Remembers what it handled**, even across restarts, so it doesn't re-read
+  your folders every time. A damaged file isn't retried until it changes.
+- Everything else works the same: categories, your corrections, reading text,
+  the privacy guard.
+- If the review screen is open, a **"new photos sorted · Show"** button
+  appears when photos arrive.
+
+Options: `--interval 10` (seconds between checks), `--settle 5` (how long a
+file must stay unchanged), `--once` (check once and exit, for schedulers), plus
+the sorting options (`--by-month`, `--min-confidence`, `--categories`,
+`--no-ocr`). `localsort undo` reverses the most recent batch.
+
+### Start it automatically when you log in
+
+First find where `localsort` is installed: run `which localsort` on Mac or
+Linux, or `where localsort` on Windows. Use that full path below.
+
+**Windows** (Task Scheduler), in Command Prompt:
+
+```bash
+schtasks /Create /SC ONLOGON /TN "LocalSort watch" /TR "C:\path\to\localsort.exe watch C:\Users\you\Downloads C:\Users\you\Pictures\Sorted"
+```
+
+**Mac:** save this as `~/Library/LaunchAgents/local.localsort.watch.plist`
+(with your own paths), then log out and back in:
+
+```xml
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0"><dict>
+  <key>Label</key><string>local.localsort.watch</string>
+  <key>ProgramArguments</key><array>
+    <string>/path/to/localsort</string><string>watch</string>
+    <string>/Users/you/Downloads</string><string>/Users/you/Pictures/Sorted</string>
+  </array>
+  <key>RunAtLoad</key><true/>
+  <key>KeepAlive</key><true/>
+</dict></plist>
+```
+
+**Linux** (systemd): save this as `~/.config/systemd/user/localsort-watch.service`:
+
+```ini
+[Unit]
+Description=LocalSort watch folders
+
+[Service]
+ExecStart=/path/to/localsort watch %h/Downloads %h/Pictures/Sorted
+Restart=on-failure
+
+[Install]
+WantedBy=default.target
+```
+
+Then turn it on:
+
+```bash
+systemctl --user enable --now localsort-watch
+```
+
 ## Review screen
 
 Check what LocalSort decided, and fix its mistakes:
@@ -252,6 +335,6 @@ python -m pytest -q
 Built so far: auto-categorization, smart folders, local-only mode, review
 screen that learns from corrections, duplicate and blur detection with a
 recoverable trash, on-device OCR with text search, search by what's in the
-picture. Next, in order: watch folders, a locked folder for
+picture, watch folders. Next, in order: a locked folder for
 sensitive images, and on-device face grouping. A cloud mode, if ever added,
 will be opt-in per folder and off by default.
