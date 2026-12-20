@@ -55,6 +55,7 @@ class SortResult:
     learned: bool = False  # category came from your past corrections
     text_chars: int = 0  # how much text OCR read from it (0 = none or not read)
     filed_by_text: bool = False  # moved to Documents/Screenshots because it's mostly text
+    no_text: bool = False  # kept out of Documents/Screenshots because it has no text
     locked: bool = False  # encrypted into the locked folder right after sorting
     still_unlocked: list = field(default_factory=list)  # other copies to deal with
 
@@ -188,6 +189,7 @@ class Index:
             ("ocr_norm", "TEXT"),  # same, normalized for search
             ("ocr_done", "INTEGER DEFAULT 0"),
             ("filed_by_text", "INTEGER DEFAULT 0"),
+            ("no_text", "INTEGER DEFAULT 0"),  # v0.8.1: not a document after all
         ):
             if col not in have:
                 self.db.execute(f"ALTER TABLE images ADD COLUMN {col} {decl}")
@@ -223,15 +225,15 @@ class Index:
         cur = self.db.execute(
             "INSERT OR REPLACE INTO images(run_id, source, dest, sha256, category, confidence,"
             " scores, taken, sensitive, action, created, embedding, learned,"
-            " sharpness, width, height, size, filed_by_text)"
-            " VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
+            " sharpness, width, height, size, filed_by_text, no_text)"
+            " VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
             (
                 run_id, str(r.source), str(r.dest), sha, r.category, r.confidence,
                 json.dumps(scores), taken.isoformat(), int(r.category in SENSITIVE_CATEGORIES),
                 r.action, time.time(), to_blob(embedding), int(r.learned),
                 q.get("sharpness"), q.get("width"), q.get("height"),
                 r.dest.stat().st_size if r.dest and r.dest.exists() else None,
-                int(r.filed_by_text),
+                int(r.filed_by_text), int(r.no_text),
             ),
         )
         return cur.lastrowid
@@ -240,18 +242,19 @@ class Index:
     COLUMNS = (
         "id, dest, category, confidence, scores, taken, reviewed, corrected_from, learned,"
         " sensitive, embedding IS NOT NULL, sharpness, width, height, size, blur_ok, action,"
-        " trashed_from, sha256, ocr_done, ocr_text IS NOT NULL AND ocr_text != '', filed_by_text"
+        " trashed_from, sha256, ocr_done, ocr_text IS NOT NULL AND ocr_text != '', filed_by_text,"
+        " no_text"
     )
 
     def _row(self, row) -> dict:
         keys = ("id", "dest", "category", "confidence", "scores", "taken", "reviewed",
                 "corrected_from", "learned", "sensitive", "has_embedding", "sharpness",
                 "width", "height", "size", "blur_ok", "action", "trashed_from", "sha256",
-                "ocr_done", "has_text", "filed_by_text")
+                "ocr_done", "has_text", "filed_by_text", "no_text")
         d = dict(zip(keys, row))
         d["scores"] = json.loads(d["scores"] or "{}")
         for k in ("reviewed", "learned", "sensitive", "has_embedding", "blur_ok", "ocr_done",
-                  "has_text", "filed_by_text"):
+                  "has_text", "filed_by_text", "no_text"):
             d[k] = bool(d[k])
         return d
 
@@ -444,7 +447,10 @@ def sort_images(
     examples = None
     if (dest / INDEX_DIR / "index.sqlite").is_file():
         examples = (index or Index(dest)).examples()
-    from .ocr import MAYBE_TEXT_SCORE, OCR_CATEGORIES, get_reader, looks_like_document
+    from .ocr import (
+        MAYBE_TEXT_SCORE, OCR_CATEGORIES, best_without_text_categories, get_reader,
+        has_little_text, looks_like_document,
+    )
 
     # None if OCR isn't installed: sorting still works. Also used in a dry run
     # (reading changes nothing), so the preview matches the real result.
@@ -478,7 +484,7 @@ def sort_images(
             confidence = pred.confidence
             category = pred.category if confidence >= opts.min_confidence else REVIEW_FOLDER
             learned = getattr(pred, "learned", False)
-            text, filed_by_text = None, False
+            text, filed_by_text, no_text = None, False, False
             text_cats = [c for c in OCR_CATEGORIES if c in pred.scores]
             if reader and (
                 opts.ocr_all
@@ -497,10 +503,19 @@ def sort_images(
                     category = max(text_cats, key=lambda c: pred.scores[c])
                     confidence = max(pred.scores[category], opts.min_confidence)
                     filed_by_text = True
+                # The reverse: the AI said Documents/Screenshots, but there's (almost)
+                # no text, so it isn't one. Close-up portraits fool it into "ID photo".
+                elif (pred.category in OCR_CATEGORIES and not learned
+                      and has_little_text(text)):
+                    alt = best_without_text_categories(pred.scores)
+                    if alt:
+                        confidence = alt[1]
+                        category = alt[0] if confidence >= opts.min_confidence else REVIEW_FOLDER
+                        no_text = True
             taken = photo_date(p, im)
             folder = target_folder(dest, category, taken, opts.by_month)
             r = SortResult(p, folder / p.name, category, confidence, "planned",
-                           learned=learned, filed_by_text=filed_by_text,
+                           learned=learned, filed_by_text=filed_by_text, no_text=no_text,
                            text_chars=len(text or ""))
             try:
                 if not opts.dry_run:
@@ -573,6 +588,66 @@ def _remove_empty_parents(start: Path, dest: Path) -> None:
         parent = parent.parent
 
 
+def _move_to_category(dest: Path, item: dict, new_cat: str) -> Path:
+    """Move a photo from <dest>/<Old>/<rest> to <dest>/<New>/<rest>; returns the new path."""
+    old = Path(item["dest"])
+    if new_cat == item["category"]:
+        return old
+    if not old.is_file():
+        raise FileNotFoundError(f"File is missing: {old}")
+    rel = old.relative_to(dest / item["category"])  # e.g. 2024/07/IMG.jpg
+    new_path = unique_path(dest / new_cat / rel)
+    new_path.parent.mkdir(parents=True, exist_ok=True)
+    shutil.move(str(old), str(new_path))
+    _remove_empty_parents(old.parent, dest)
+    return new_path
+
+
+def recheck_text_categories(dest: Path, index: Index, min_confidence: float = 0.35,
+                            dry_run: bool = False, reader=None) -> list[dict]:
+    """Move photos out of Documents/Screenshots when they have (almost) no text.
+
+    For libraries sorted before this check existed. Only photos you haven't
+    reviewed or taught LocalSort about are touched. Returns what moved (or would)."""
+    from .ocr import OCR_CATEGORIES, best_without_text_categories, has_little_text
+
+    dest = dest.resolve()
+    changes = []
+    for item in index.list_images():
+        if item["category"] not in OCR_CATEGORIES or item["reviewed"] or item["learned"]:
+            continue
+        if item["filed_by_text"]:
+            continue  # it was put there *because* of its text
+        if not item["ocr_done"]:
+            if reader is None:
+                continue
+            try:
+                with Image.open(item["dest"]) as im:
+                    index.set_text(item["id"], reader.read(im))
+            except Exception:
+                continue
+        text = index.text(item["id"]) or ""
+        if not has_little_text(text):
+            continue
+        alt = best_without_text_categories(item["scores"])
+        if alt is None:
+            continue
+        new_cat = alt[0] if alt[1] >= min_confidence else REVIEW_FOLDER
+        change = {"id": item["id"], "from": item["category"], "to": new_cat,
+                  "confidence": alt[1], "path": item["dest"]}
+        if not dry_run:
+            new_path = _move_to_category(dest, item, new_cat)
+            index.db.execute(
+                "UPDATE images SET category=?, dest=?, confidence=?, no_text=1, sensitive=?"
+                " WHERE id=?",
+                (new_cat, str(new_path), alt[1], int(new_cat in SENSITIVE_CATEGORIES),
+                 item["id"]))
+            change["path"] = str(new_path)
+        changes.append(change)
+    index.commit()
+    return changes
+
+
 def review_image(dest: Path, index: Index, image_id: int, category: str | None = None) -> dict:
     """Confirm an image's category, or move it to a different one.
 
@@ -590,15 +665,7 @@ def review_image(dest: Path, index: Index, image_id: int, category: str | None =
     new_cat = safe_category_name(category) if category else item["category"]
     if new_cat == REVIEW_FOLDER:
         raise ValueError("Pick a real category; _Review is only for unsure images.")
-    new_path = old
-    if new_cat != item["category"]:
-        if not old.is_file():
-            raise FileNotFoundError(f"File is missing: {old}")
-        rel = old.relative_to(dest / item["category"])  # e.g. 2024/07/IMG.jpg
-        new_path = unique_path(dest / new_cat / rel)
-        new_path.parent.mkdir(parents=True, exist_ok=True)
-        shutil.move(str(old), str(new_path))
-        _remove_empty_parents(old.parent, dest)
+    new_path = _move_to_category(dest, item, new_cat)
     index.db.execute(
         "UPDATE images SET category=?, dest=?, reviewed=1, sensitive=?,"
         " corrected_from=CASE WHEN ?<>category THEN COALESCE(corrected_from, category)"
@@ -778,7 +845,7 @@ def lock_image(dest: Path, index: Index, image_id: int, vault) -> dict:
         "UPDATE images SET action='locked', dest=?, source=NULL, category='_Locked',"
         " taken=NULL, scores='{}', ocr_text=NULL, ocr_norm=NULL, ocr_done=1,"
         " embedding=NULL, corrected_from=NULL, sharpness=NULL, width=NULL, height=NULL,"
-        " size=NULL, trashed_from=NULL, learned=0, filed_by_text=0 WHERE id=?",
+        " size=NULL, trashed_from=NULL, learned=0, filed_by_text=0, no_text=0 WHERE id=?",
         (str(target), image_id),
     )
     if source:

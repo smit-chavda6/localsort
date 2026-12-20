@@ -1,5 +1,6 @@
 import json
 import threading
+import zlib
 from pathlib import Path
 
 import numpy as np
@@ -32,7 +33,9 @@ class FakeFaceEngine:
         stem = Path(img.filename).stem
         out = []
         for k, name in enumerate(p for p in stem.split("_") if p in PEOPLE):
-            rng = np.random.default_rng(abs(hash(stem)) % 2**32 + k)
+            # zlib.crc32, not hash(): Python randomises hash() on every run,
+            # which made this test pass or fail by chance.
+            rng = np.random.default_rng(zlib.crc32(stem.encode()) + k)
             v = np.zeros(16, np.float32)
             v[PEOPLE[name]] = 1.0
             v += rng.normal(0, 0.15, 16).astype(np.float32)

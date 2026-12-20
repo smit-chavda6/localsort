@@ -197,3 +197,97 @@ def test_filler_words_are_ignored_in_text_search(library):
     names = lambda q: [Path(r["dest"]).name for r, _ in index.search(q)]
     assert names("the rent") == ["doc_letter.png"]  # 'the' would match everything
     assert names("a zebra") == []  # not "everything containing an a"
+
+
+class PortraitLooksLikeIDClassifier:
+    """Like the real model on close-up portraits: Documents first, People second."""
+
+    def __init__(self, top="Documents"):
+        self.top = top
+
+    def classify(self, images):
+        scores = {self.top: 0.44, "People": 0.34, "Nature": 0.11, "Food": 0.11}
+        return [Prediction(self.top, 0.44, dict(scores)) for _ in images]
+
+
+def portrait(path):
+    """A text-free picture (a stand-in for a head-and-shoulders photo)."""
+    im = Image.new("RGB", (300, 300), (90, 70, 60))
+    ImageDraw.Draw(im).ellipse((90, 60, 210, 200), fill=(220, 180, 150))
+    im.save(path)
+
+
+@needs_ocr
+def test_text_free_photo_is_not_filed_as_a_document(tmp_path):
+    src = tmp_path / "inbox"
+    src.mkdir()
+    portrait(src / "portrait.png")
+    text_image(["PASSPORT", "SURNAME OKAFOR", "GIVEN NAMES BEN", "No 501234987"],
+               size=(900, 400)).save(src / "passport.png")
+    dest = tmp_path / "sorted"
+    run = sort_images(src, dest, PortraitLooksLikeIDClassifier(), SortOptions())
+    got = {r.source.name: (r.category, r.no_text, round(r.confidence, 2)) for r in run.results}
+    assert got["portrait.png"] == ("People", True, round(0.34 / 0.56, 2))
+    assert got["passport.png"][:2] == ("Documents", False)  # real document keeps its place
+    row = next(r for r in Index(dest).list_images() if r["category"] == "People")
+    assert row["no_text"] is True
+
+
+@needs_ocr
+def test_text_free_screenshot_guess_and_lock_sensitive(tmp_path):
+    from localsort.vault import Vault
+
+    src = tmp_path / "inbox"
+    src.mkdir()
+    portrait(src / "selfie.png")
+    dest = tmp_path / "sorted"
+    Vault(dest).create("velvet tractor ocean lamp", scrypt_n=2 ** 12)
+    run = sort_images(src, dest, PortraitLooksLikeIDClassifier("Screenshots"),
+                      SortOptions(lock_sensitive=True))
+    (r,) = run.results
+    assert (r.category, r.no_text, r.locked) == ("People", True, False)  # not locked by mistake
+
+
+@needs_ocr
+def test_your_corrections_win_over_the_text_check(tmp_path):
+    class Learned(PortraitLooksLikeIDClassifier):
+        def classify(self, images):
+            preds = super().classify(images)
+            for p in preds:
+                p.learned = True
+            return preds
+
+    src = tmp_path / "inbox"
+    src.mkdir()
+    portrait(src / "id_photo_only.png")
+    run = sort_images(src, tmp_path / "sorted", Learned(), SortOptions())
+    assert run.results[0].category == "Documents"
+
+
+@needs_ocr
+def test_recheck_fixes_an_older_library(tmp_path):
+    from localsort.organizer import recheck_text_categories, review_image
+
+    src = tmp_path / "inbox"
+    src.mkdir()
+    portrait(src / "a.png")
+    Image.open(src / "a.png").rotate(90).save(src / "b.png")  # another portrait
+    text_image(["INVOICE 4821", "TOTAL 99.50", "Thank you", "VAT 20%"]).save(src / "inv.png")
+    dest = tmp_path / "sorted"
+    # Sorted the old way: no text reading, so the portraits sit in Documents.
+    sort_images(src, dest, PortraitLooksLikeIDClassifier(), SortOptions(ocr=False))
+    index = Index(dest)
+    by = {Path(r["dest"]).name: r["id"] for r in index.list_images()}
+    review_image(dest, index, by["b.png"])  # you confirmed b.png as a document
+    reader = get_reader()
+
+    preview = recheck_text_categories(dest, index, dry_run=True, reader=reader)
+    assert [(Path(c["path"]).name, c["to"]) for c in preview] == [("a.png", "People")]
+    assert next((dest / "Documents").rglob("a.png"))  # dry run moved nothing
+
+    done = recheck_text_categories(dest, index, reader=reader)
+    assert [(c["from"], c["to"]) for c in done] == [("Documents", "People")]
+    assert next((dest / "People").rglob("a.png"))
+    assert next((dest / "Documents").rglob("b.png"))  # reviewed: left alone
+    assert next((dest / "Documents").rglob("inv.png"))  # has text: left alone
+    assert recheck_text_categories(dest, index, reader=reader) == []  # nothing left to do

@@ -389,6 +389,7 @@ class ReviewApp:
             "trashed": item.get("action") == "trashed",
             "has_text": item.get("has_text", False),
             "filed_by_text": item.get("filed_by_text", False),
+            "no_text": item.get("no_text", False),
         }
 
     def search(self, query: str) -> dict:

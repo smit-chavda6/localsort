@@ -418,6 +418,32 @@ def _cmd_faces(args) -> int:
     return 0
 
 
+def _cmd_recheck(args) -> int:
+    privacy.enable_offline_mode()
+    from .ocr import get_reader
+    from .organizer import recheck_text_categories
+
+    index = _open_library(args.dest)
+    if index is None:
+        return 2
+    reader = get_reader()
+    if reader is None:
+        print("This check needs text reading (OCR): pip install rapidocr-onnxruntime",
+              file=sys.stderr)
+        return 2
+    library = Path(args.dest).resolve()
+    changes = recheck_text_categories(library, index, args.min_confidence, args.dry_run, reader)
+    for c in changes:
+        name = Path(c["path"]).name
+        print(f"  {name}: {c['from']} -> {c['to']}  ({c['confidence']:.0%})")
+    verb = "Would move" if args.dry_run else "Moved"
+    print(f"\n{verb} {len(changes)} photo(s) with no text out of Documents/Screenshots."
+          + ("" if changes else " Nothing to fix."))
+    if changes and not args.dry_run:
+        print("Check them in `localsort review`; anything you confirm there is never moved again.")
+    return 0
+
+
 def _cmd_undo(args) -> int:
     privacy.enable_offline_mode()
     from .organizer import undo_last
@@ -751,6 +777,12 @@ def main(argv=None) -> int:
     lp.add_argument("--recovery", action="store_true",
                     help="forgot it? use the recovery key instead of the old passphrase")
     lp.set_defaults(fn=_cmd_lock_passphrase)
+
+    rc = sub.add_parser("recheck", help="move photos with no text out of Documents/Screenshots")
+    rc.add_argument("dest")
+    rc.add_argument("--dry-run", action="store_true", help="show what would move")
+    rc.add_argument("--min-confidence", type=float, default=0.35)
+    rc.set_defaults(fn=_cmd_recheck)
 
     fc = sub.add_parser("faces", help="group photos by person (opt-in, on this computer)")
     fc.add_argument("dest")

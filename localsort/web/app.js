@@ -176,6 +176,10 @@ function card(img, i) {
     badges.push(el("span", { class: "badge ok", text: `Moved from ${label(img.corrected_from)}` }));
   } else if (img.reviewed) badges.push(el("span", { class: "badge ok", text: "Reviewed" }));
   if (img.learned) badges.push(el("span", { class: "badge ok", text: "Learned from you" }));
+  if (img.no_text && !img.reviewed) {
+    badges.push(el("span", { class: "badge ok", text: "No text, so not a document",
+      title: "The picture looked like a document or screenshot, but there's no text in it." }));
+  }
   if (img.filed_by_text && !img.reviewed) {
     badges.push(el("span", { class: "badge ok", text: "Filed by its text",
       title: "Mostly text (like a receipt or letter), so it was filed here even though the picture looked like something else." }));

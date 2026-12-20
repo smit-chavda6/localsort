@@ -356,6 +356,15 @@ photo shows everything that was read, with a **Copy** button.
   picture looked like something else. A sign or slogan in a holiday photo
   doesn't count. The review screen marks these "Filed by its text", and your
   own corrections always win.
+- **Portraits don't end up in Documents.** Close-up head-and-shoulders photos
+  can look like ID photos to the AI. A real document or screenshot always has
+  text, so a photo with almost none (under 20 letters and digits) goes to the
+  AI's best other guess instead, usually People. It's marked "No text, so not
+  a document". On 60 real news portraits, this moved all 7 that had been
+  misfiled. Real documents had 70 or more characters of text and stayed put.
+  Libraries sorted with an older version can be fixed with
+  `localsort recheck ~/Pictures/Sorted`. Add `--dry-run` to preview. It
+  never moves photos you've reviewed.
 - **Forgiving search:** case, accents, punctuation and spaces are ignored, so
   `grocery mart` finds "GROCERYMART". All words must appear somewhere in the
   photo's text, file name or folder.

@@ -139,6 +139,29 @@ DOC_MIN_CHARS = 30
 MAYBE_TEXT_SCORE = 0.10
 
 
+# The other way round: a real document or screenshot always has text. When the AI
+# says Documents/Screenshots but OCR finds fewer letters and digits than this, it
+# was fooled (close-up portraits look like ID photos to it). Measured on 60 news
+# portraits: the misfiled ones had 0 to 13 characters (a sign in the background);
+# the realistic receipt, letter and boarding pass had 70 to 200+.
+NOT_TEXT_MAX_CHARS = 20
+
+
+def has_little_text(text: str | None) -> bool:
+    return text is not None and len(normalize(text)) < NOT_TEXT_MAX_CHARS
+
+
+def best_without_text_categories(scores: dict[str, float]) -> tuple[str, float] | None:
+    """The AI's best guess once Documents/Screenshots are ruled out, with its
+    confidence among the remaining categories. None if nothing else is known."""
+    others = {c: s for c, s in scores.items() if c not in OCR_CATEGORIES}
+    total = sum(others.values())
+    if not others or total <= 0:
+        return None
+    best = max(others, key=others.get)
+    return best, others[best] / total
+
+
 def looks_like_document(text: str) -> bool:
     lines = [l for l in (text or "").splitlines() if normalize(l)]
     return len(lines) >= DOC_MIN_LINES and len(normalize(text)) >= DOC_MIN_CHARS
