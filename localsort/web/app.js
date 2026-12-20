@@ -12,6 +12,8 @@ const state = {
   groups: [],
   results: null, // search: {text, pictures, maybe, picture_search}
   locked: null, // {set_up, open, count, images, auto_lock_minutes}
+  people: null, // people view: {enabled, people}; person view: {id, name, images, others}
+  personId: null,
   query: "",
   active: 0,
 };
@@ -88,9 +90,11 @@ function renderSummary() {
   $("count-blurry").textContent = s.blurry || "";
   $("count-trash").textContent = s.trash.count || "";
   $("count-locked").textContent = s.locked.count || "";
-  for (const v of ["todo", "all", "duplicates", "blurry", "trash", "locked"]) {
+  $("count-people").textContent = s.people || "";
+  for (const v of ["todo", "all", "duplicates", "blurry", "trash", "locked", "people"]) {
     $(`nav-${v}`).setAttribute("aria-current", String(state.view === v));
   }
+  if (state.view === "person") $("nav-people").setAttribute("aria-current", "true");
 }
 
 function viewText() {
@@ -106,6 +110,18 @@ function viewText() {
         + `Removing the extras frees ${bytes(d.reclaimable)}. Removed photos go to the Trash, where you can restore them.`
       : "Copies and near-identical shots will show up here."];
   }
+  if (state.view === "people") {
+    const p = state.people;
+    return ["People", p.enabled
+      ? "Photos grouped by face, on this computer. Click someone to name them. "
+        + "To delete all face data: localsort faces --forget"
+      : "Group your photos by person. It's off until you turn it on, and face data never leaves this computer."];
+  }
+  if (state.view === "person") {
+    const p = state.people;
+    return [p.name || "Unnamed person", `${p.images.length} photo${p.images.length === 1 ? "" : "s"}. `
+      + "Remove photos that aren't this person, give them a name, or join them with another group."];
+  }
   if (state.view === "locked") {
     const l = state.locked;
     if (!l.set_up) return ["Locked folder", "Encrypt IDs, passports and other private photos with a passphrase."];
@@ -119,6 +135,10 @@ function viewText() {
   if (state.view === "search") {
     const r = state.results;
     const n = r ? r.text.length + r.pictures.length + r.maybe.length : 0;
+    if (r && r.people && r.people.length && n) {
+      return [`Search: ${state.query}`, `${n} photo${n > 1 ? "s" : ""} found, including everyone you named `
+        + `\u201c${r.people.map((p) => p.name).join("\u201d, \u201c")}\u201d.`];
+    }
     if (n) return [`Search: ${state.query}`, `${n} photo${n > 1 ? "s" : ""} found.`];
     return [`Search: ${state.query}`, (r && !r.picture_search
       ? "Nothing found in the text of your photos. Searching by what photos show needs the AI model: run localsort setup."
@@ -228,6 +248,12 @@ function renderGrid() {
     $("empty").hidden = state.groups.length > 0;
     return;
   }
+  if (state.view === "people" || state.view === "person") {
+    $("grid").replaceChildren();
+    $("groups").replaceChildren(state.view === "people" ? peoplePanel() : personPanel());
+    $("empty").hidden = true;
+    return;
+  }
   if (state.view === "locked") {
     $("grid").replaceChildren();
     $("groups").replaceChildren(lockedPanel());
@@ -242,11 +268,20 @@ function renderGrid() {
       [`Looks like \u201c${state.query}\u201d`, r.pictures],
       ["Might also match", r.maybe],
     ].filter(([, list]) => list.length);
-    $("groups").replaceChildren(...sections.map(([title, list]) =>
+    const peopleRow = r.people && r.people.length
+      ? el("section", { class: "results", "aria-label": "People" },
+        el("h2", { text: "People" }),
+        el("div", { class: "people-grid" }, r.people.map((person) =>
+          el("button", { class: "person", onclick: () => openPerson(person.id) },
+            el("img", { src: `face/${person.cover_face}`, alt: "", loading: "lazy" }),
+            el("span", { class: "person-name", text: person.name }),
+            el("span", { class: "muted", text: `${person.photos} photo${person.photos === 1 ? "" : "s"}` })))))
+      : null;
+    $("groups").replaceChildren(...[peopleRow].filter(Boolean), ...sections.map(([title, list]) =>
       el("section", { class: "results", "aria-label": title },
         el("h2", { text: title }),
         el("div", { class: "grid" }, list.map(cleanupTile)))));
-    $("empty").hidden = sections.length > 0;
+    $("empty").hidden = sections.length > 0 || Boolean(peopleRow);
     return;
   }
   if (TILE_VIEWS.includes(state.view)) {
@@ -405,6 +440,76 @@ function cleanupTile(img) {
   });
 }
 
+// ---------------------------------------------------------------- people
+function openPerson(id) {
+  state.personId = id;
+  setView("person");
+}
+
+function peoplePanel() {
+  const p = state.people;
+  if (!p.enabled) {
+    return el("section", { class: "group locked-panel" },
+      el("p", { text: "Run this once in a terminal to find faces in your photos and group them. "
+        + "Afterwards, new photos are added when you sort or watch with --faces." }),
+      el("pre", { class: "cmd", text: `localsort faces "${state.summary.dest}"` }),
+      el("p", { class: "muted", text: "Faces are compared only on this computer. You can delete "
+        + "all face data at any time with: localsort faces --forget" }));
+  }
+  if (!p.people.length) {
+    return el("p", { class: "muted", text: "No one appears in more than one photo yet." });
+  }
+  return el("div", { class: "people-grid", role: "list" }, p.people.map((person) =>
+    el("button", { class: "person", role: "listitem", onclick: () => openPerson(person.id),
+      "aria-label": `${person.name || "Unnamed person"}, ${person.photos} photos` },
+      el("img", { src: `face/${person.cover_face}`, alt: "", loading: "lazy" }),
+      el("span", { class: person.name ? "person-name" : "person-name unnamed",
+        text: person.name || "Add a name" }),
+      el("span", { class: "muted", text: `${person.photos} photo${person.photos === 1 ? "" : "s"}` }))));
+}
+
+function personPanel() {
+  const p = state.people;
+  const input = el("input", { id: "person-name", value: p.name || "", maxlength: "80",
+    placeholder: "Who is this?", autocomplete: "off", "aria-label": "Name" });
+  const save = el("button", { class: "btn primary", type: "submit" }, "Save name");
+  const form = el("form", { class: "unlock-form name-form" }, input, save);
+  form.addEventListener("submit", async (e) => {
+    e.preventDefault();
+    try {
+      await api(`api/people/${p.id}/name`, { name: input.value });
+      toast(input.value.trim() ? `Named ${input.value.trim()}` : "Name removed");
+      await load();
+    } catch (ex) { toast(ex.message, true); }
+  });
+  const merge = el("select", { "aria-label": "Same person as another group" },
+    el("option", { value: "", text: "Same person as…" }),
+    p.others.map((o) => el("option", { value: String(o.id), text: o.name || `Unnamed person ${o.id}` })));
+  merge.addEventListener("change", async () => {
+    const into = Number(merge.value);
+    if (!into) return;
+    try {
+      await api(`api/people/${p.id}/merge`, { into });
+      toast("Joined the two groups");
+      openPerson(into);
+    } catch (ex) { toast(ex.message, true); }
+  });
+  const back = el("button", { class: "btn ghost", onclick: () => setView("people") }, "← All people");
+  const tiles = p.images.map((img) => tile(img, {
+    actions: [el("button", { class: "btn", title: "Take this photo out of this person's group",
+      onclick: async () => {
+        try {
+          await api(`api/faces/${img.face_id}/not-this-person`, {});
+          toast("Removed. It won't be added back to this person.");
+          if (p.images.length <= 2) setView("people"); else await load();
+        } catch (ex) { toast(ex.message, true); }
+      } }, "Not this person")],
+  }));
+  return el("div", {},
+    el("div", { class: "person-bar" }, back, form, merge),
+    el("div", { class: "grid" }, tiles));
+}
+
 // ---------------------------------------------------------------- locked folder
 async function lockPhoto(img) {
   try {
@@ -486,8 +591,8 @@ function lockedPanel() {
 // ---------------------------------------------------------------- actions
 async function load() {
   if (!REVIEW_VIEWS.includes(state.view)) {
-    const path = state.view === "search"
-      ? `api/search?q=${encodeURIComponent(state.query)}` : `api/${state.view}`;
+    const path = state.view === "search" ? `api/search?q=${encodeURIComponent(state.query)}`
+      : state.view === "person" ? `api/people/${state.personId}` : `api/${state.view}`;
     // (api/locked answers with the folder's state and, when open, its photos.)
     const [summary, data] = await Promise.all([api("api/summary"), api(path)]);
     state.summary = summary;
@@ -495,6 +600,7 @@ async function load() {
     state.images = data.images || [];
     state.results = state.view === "search" ? data : null;
     state.locked = state.view === "locked" ? data : null;
+    state.people = state.view === "people" || state.view === "person" ? data : null;
     rememberTotal(summary);
     renderSummary();
     renderGrid();
@@ -605,7 +711,7 @@ document.addEventListener("keydown", (e) => {
   e.preventDefault();
 });
 
-for (const v of ["todo", "all", "duplicates", "blurry", "trash", "locked"]) {
+for (const v of ["todo", "all", "duplicates", "blurry", "trash", "locked", "people"]) {
   $(`nav-${v}`).addEventListener("click", () => { $("search-input").value = ""; setView(v); });
 }
 

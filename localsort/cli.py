@@ -24,7 +24,7 @@ from . import privacy
 def _cmd_setup(args) -> int:
     from .setup_model import download_model
 
-    print("This downloads the AI model files (~150 MB) once. No images or personal data are sent.")
+    print("This downloads the AI model files (~190 MB) once. No images or personal data are sent.")
     download_model(args.model_dir)
     return 0
 
@@ -91,6 +91,15 @@ def _cmd_sort(args) -> int:
     except ValueError as e:
         print(e, file=sys.stderr)
         return 2
+    if args.faces and not args.dry_run:
+        from .faces import scan
+        from .organizer import Index
+
+        engine = _face_engine()
+        if engine is not None:
+            res = scan(Index(dest), engine)
+            print(f"\nFaces: found {res['faces']} in {res['scanned']} photo(s); "
+                  f"{res['people']} people in the library.")
     print("\nSummary" + (" (dry run, nothing changed)" if args.dry_run else f" (run {run.run_id})"))
     for cat, n in run.counts().items():
         print(f"  {cat:<14} {n}")
@@ -131,8 +140,13 @@ def _cmd_watch(args) -> int:
         if not args.move:
             print("Note: with copying, the unencrypted original of each locked photo stays in "
                   "the watched folder. Add --move so only the encrypted copy remains.")
+    engine = None
+    if args.faces:
+        engine = _face_engine()
+        if engine is None:
+            return 2
     try:
-        watcher = Watcher(sources, dest, clf, opts, settle=args.settle)
+        watcher = Watcher(sources, dest, clf, opts, settle=args.settle, face_engine=engine)
     except (NotADirectoryError, ValueError) as e:
         print(e, file=sys.stderr)
         return 2
@@ -352,6 +366,58 @@ def _cmd_lock_passphrase(args) -> int:
     return 0
 
 
+def _face_engine(model_dir_unused=None):
+    from .faces import FaceEngine, models_installed
+
+    if not models_installed():
+        print("Face models aren't installed. Run `localsort setup` once (needs internet "
+              "only for that download).", file=sys.stderr)
+        return None
+    return FaceEngine()
+
+
+def _print_people(index) -> None:
+    from .faces import list_people
+
+    people = list_people(index)
+    for p in people:
+        label = p["name"] or f"Person {p['id']} (unnamed)"
+        print(f"  {label:<32} {p['photos']} photo(s)")
+    if people and any(p["name"] is None for p in people):
+        print("\nName people in `localsort review` (People), then search by name.")
+
+
+def _cmd_faces(args) -> int:
+    privacy.enable_offline_mode()
+    from .faces import forget_all, scan
+
+    index = _open_library(args.dest)
+    if index is None:
+        return 2
+    if args.forget:
+        n = forget_all(index)
+        print(f"Deleted all face data ({n} face(s)) and people's names from this library.")
+        return 0
+    if args.list:
+        _print_people(index)
+        return 0
+    engine = _face_engine()
+    if engine is None:
+        return 2
+
+    def show(n, total):
+        if n == total or n % 25 == 0:
+            print(f"  {n}/{total}", end="\r" if n < total else "\n", flush=True)
+
+    print("Finding faces, on this computer. Face data stays in this library's index; "
+          "`localsort faces --forget` deletes it.")
+    res = scan(index, engine, show)
+    print(f"Looked at {res['scanned']} new photo(s), found {res['faces']} face(s). "
+          f"{res['people']} people in total ({res['new_people']} new).")
+    _print_people(index)
+    return 0
+
+
 def _cmd_undo(args) -> int:
     privacy.enable_offline_mode()
     from .organizer import undo_last
@@ -554,8 +620,14 @@ def _cmd_search(args) -> int:
             m = f"\033[1m{snip['match']}\033[0m" if bold else f"[{snip['match']}]"
             print(f"      {snip['before']}{m}{snip['after']}")
 
+    from .faces import ensure_tables, people_named
+
+    ensure_tables(index.db)
+    people = people_named(index, query)
+    for person in people:
+        print(f"Person: {person['name']} ({person['photos']} photo(s)); their photos are listed above.")
     matches, maybe = [], []
-    clip = None if args.text_only else LazyClip.create(args.model_dir)
+    clip = None if (args.text_only or people) else LazyClip.create(args.model_dir)
     if clip:
         matches, maybe = PictureSearch(clip).search(index, query, limit=args.limit)
         matches = [(i, sc) for i, sc in matches if i not in shown]
@@ -626,6 +698,8 @@ def main(argv=None) -> int:
                    help="read text from every photo, not only documents and screenshots")
     s.add_argument("--lock-sensitive", action="store_true",
                    help="encrypt photos sorted into Documents into the locked folder")
+    s.add_argument("--faces", action="store_true",
+                   help="also find and group faces (opt-in; stays on this computer)")
     s.add_argument("-q", "--quiet", action="store_true")
     s.set_defaults(fn=_cmd_sort)
 
@@ -644,6 +718,8 @@ def main(argv=None) -> int:
     w.add_argument("--ocr-all", action="store_true")
     w.add_argument("--lock-sensitive", action="store_true",
                    help="encrypt new photos in Documents into the locked folder (no passphrase needed)")
+    w.add_argument("--faces", action="store_true",
+                   help="also group faces in new photos (opt-in; stays on this computer)")
     w.add_argument("--once", action="store_true", help="check once and exit (for schedulers)")
     w.set_defaults(fn=_cmd_watch)
 
@@ -675,6 +751,13 @@ def main(argv=None) -> int:
     lp.add_argument("--recovery", action="store_true",
                     help="forgot it? use the recovery key instead of the old passphrase")
     lp.set_defaults(fn=_cmd_lock_passphrase)
+
+    fc = sub.add_parser("faces", help="group photos by person (opt-in, on this computer)")
+    fc.add_argument("dest")
+    fc.add_argument("--list", action="store_true", help="just list the people found so far")
+    fc.add_argument("--forget", action="store_true",
+                    help="delete all face data and names from this library")
+    fc.set_defaults(fn=_cmd_faces)
 
     u = sub.add_parser("undo", help="undo the last sort into DEST")
     u.add_argument("dest")

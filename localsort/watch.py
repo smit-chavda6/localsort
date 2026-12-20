@@ -39,6 +39,7 @@ class Watcher:
     settle: float = DEFAULT_SETTLE
     log: Callable[[str], None] = print
     clock: Callable[[], float] = time.time
+    face_engine: object = None  # set to group faces in new photos (opt-in)
     _pending: dict[Path, tuple[int, float]] = field(default_factory=dict)
     _index: Index | None = None
 
@@ -119,6 +120,10 @@ class Watcher:
                                    "error" if r.action == "error" else r.action)
             self.index.commit()
             results += run.results
+        if self.face_engine is not None and any(r.action in ("copied", "moved") for r in results):
+            from .faces import scan
+
+            scan(self.index, self.face_engine)
         return results
 
     def run(self, interval: float = 10.0, progress=None, should_stop=lambda: False) -> int:

@@ -45,4 +45,10 @@ def download_model(model_dir: Path | None = None, log=print) -> Path:
         json.dumps({"repo": MODEL_REPO, "revision": MODEL_REVISION, "sha256": hashes}, indent=2)
     )
     log(f"Model ready in {model_dir}")
+    # Face models (~40 MB). Downloading them doesn't scan anything: face grouping
+    # only runs when you ask for it with `localsort faces`.
+    from .faces import download_models
+
+    download_models(log=log)
+    log("Face models ready (used only if you run `localsort faces`).")
     return model_dir

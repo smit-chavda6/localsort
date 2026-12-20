@@ -27,8 +27,10 @@ Sorted/
 | The model can't be swapped | Model files are pinned to an exact version and SHA-256 checksum; a changed file is refused. |
 
 The **only** time LocalSort uses the internet is `localsort setup`, which
-downloads the open-source CLIP model (~150 MB) once from Hugging Face. It only
-downloads; it sends nothing about you or your images. After that you can
+downloads the open-source AI models once from Hugging Face: CLIP for sorting
+and search (~150 MB), plus OpenCV's two face models (~40 MB, only used if you
+turn on face grouping). It only downloads; it sends nothing about you or your
+images. After that you can
 unplug the internet for good.
 
 ## Install
@@ -74,6 +76,46 @@ Options:
 
 Running the same folder again skips images already sorted (matched by content
 hash), so duplicates aren't created.
+
+## People: group photos by face
+
+Off until you turn it on. Find faces and group them by person:
+
+```bash
+localsort faces ~/Pictures/Sorted
+```
+
+Then open **People** in the review screen. Click someone to:
+
+- **Name them.** Names are searchable: typing "Amira" shows Amira's photos.
+  Giving two groups the same name joins them.
+- **Take out a wrong photo** with "Not this person". It won't be put back.
+- **Join two groups** that are the same person ("Same person as…").
+
+New photos join the right person when you run `localsort faces` again, or
+automatically with `localsort sort --faces` or `localsort watch --faces`.
+
+**How well it works:** I tested it on 60 real photos of 20 people from the
+public LFW research set, including several similar-looking older men in suits.
+It made 10 groups of exactly the right 5 photos each, mixed up nobody, split
+nobody, and left the 10 people who appear only once (and 7 background faces)
+ungrouped. Faces join a person when their fingerprints are at least 0.40
+alike. In testing, the same person always scored 0.455 or more and different
+people at most 0.347. Very small or blurry faces (under 32 pixels) are
+skipped.
+
+**Face data is biometric, so:**
+
+- It's computed only on your computer, with OpenCV's YuNet (finds faces, MIT
+  license) and SFace (recognises them, Apache-2.0) models, pinned to exact
+  versions and checksums.
+- It's only created when you ask (`faces`, or `--faces`).
+- It's stored only in your library's index. Delete all of it, including
+  names, with `localsort faces --forget`.
+- Locked photos are never scanned, and locking a photo deletes its face
+  data. So does emptying the trash.
+- Searching a name you've given shows that person's photos, not strangers
+  the picture search thinks look similar.
 
 ## Locked folder for IDs and private photos
 
@@ -404,6 +446,5 @@ python -m pytest -q
 Built so far: auto-categorization, smart folders, local-only mode, review
 screen that learns from corrections, duplicate and blur detection with a
 recoverable trash, on-device OCR with text search, search by what's in the
-picture, watch folders, an encrypted locked folder. Next: on-device face
-grouping. A cloud mode, if ever added,
+picture, watch folders, an encrypted locked folder, on-device face grouping. A cloud mode, if ever added,
 will be opt-in per folder and off by default.

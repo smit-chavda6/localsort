@@ -35,6 +35,7 @@ from .ocr import OCR_CATEGORIES, get_reader, snippet
 from .picture_search import PictureSearch
 from .quality import DEFAULT_BLUR_THRESHOLD
 from .vault import Vault, VaultError
+from . import faces as face_data
 
 AUTO_LOCK_SECONDS = 600  # the locked folder closes again after 10 idle minutes
 
@@ -184,6 +185,72 @@ class ReviewApp:
             self._changed()
         return self._public(item)
 
+    # --- people (face groups) ---------------------------------------------------
+    def people(self) -> dict:
+        with self.lock:
+            self._sync()
+            face_data.ensure_tables(self.index.db)
+            scanned = self.index.db.execute("SELECT COUNT(*) FROM faces_scanned").fetchone()[0]
+            people = face_data.list_people(self.index)
+        return {"enabled": scanned > 0, "people": people}
+
+    def person(self, person_id: int) -> dict:
+        with self.lock:
+            row = self.index.db.execute("SELECT id, name FROM people WHERE id=?",
+                                        (person_id,)).fetchone()
+            if row is None:
+                raise KeyError(person_id)
+            images = []
+            for image_id, face_id in face_data.person_photos(self.index, person_id):
+                item = self.index.get(image_id)
+                if item:
+                    pub = self._public(item)
+                    pub["face_id"] = face_id
+                    images.append(pub)
+            others = [{"id": p["id"], "name": p["name"]} for p in face_data.list_people(self.index)
+                      if p["id"] != person_id]
+        return {"id": row[0], "name": row[1], "images": images, "others": others}
+
+    def person_action(self, person_id: int, action: str, body: dict) -> None:
+        with self.lock:
+            if action == "name":
+                name = body.get("name")
+                if name is not None and not isinstance(name, str):
+                    raise ValueError("name must be text")
+                face_data.name_person(self.index, person_id, name)
+            elif action == "merge":
+                into = body.get("into")
+                if not isinstance(into, int) or isinstance(into, bool):
+                    raise ValueError("into must be a person id")
+                face_data.merge_people(self.index, into, person_id)
+            else:
+                raise ValueError("unknown action")
+
+    def not_this_person(self, face_id: int) -> None:
+        with self.lock:
+            face_data.not_this_person(self.index, face_id)
+
+    def face_crop(self, face_id: int) -> bytes | None:
+        with self.lock:
+            face_data.ensure_tables(self.index.db)
+            box = face_data.face_box(self.index.db, face_id)
+        if box is None:
+            return None
+        image_id, x, y, w, h = box
+        path = self.image_path(image_id)
+        if path is None:
+            return None
+        with Image.open(path) as im:
+            im = ImageOps.exif_transpose(im).convert("RGB")
+            W, H = im.size
+            cx, cy, side = (x + w / 2) * W, (y + h / 2) * H, max(w * W, h * H) * 1.6
+            crop = im.crop((int(max(0, cx - side / 2)), int(max(0, cy - side / 2)),
+                            int(min(W, cx + side / 2)), int(min(H, cy + side / 2))))
+            crop.thumbnail((220, 220))
+            buf = io.BytesIO()
+            crop.save(buf, "JPEG", quality=85)  # made in memory, never saved
+        return buf.getvalue()
+
     def _sync(self) -> None:
         """(Holding the lock.) If another program, like `localsort watch`, changed
         the library, drop cached results so they're rebuilt."""
@@ -224,7 +291,13 @@ class ReviewApp:
             "blurry": blurry,
             "trash": {"count": len(trashed), "bytes": sum(t.get("size") or 0 for t in trashed)},
             "locked": self.vault_status(),
+            "people": self._people_count(),
         }
+
+    def _people_count(self) -> int:
+        with self.lock:
+            face_data.ensure_tables(self.index.db)
+            return len(face_data.list_people(self.index))
 
     def duplicates(self) -> list[dict]:
         with self.lock:
@@ -329,8 +402,12 @@ class ReviewApp:
                 pub["why"] = "text"
                 text_hits.append(pub)
             shown = {h["id"] for h in text_hits}
+            face_data.ensure_tables(self.index.db)
+            people = face_data.people_named(self.index, query)
+            # A name you gave someone: show them, not photos that merely "look like"
+            # the name (the picture model would guess at strangers).
             matches, maybe = (self.pictures.search(self.index, query)
-                              if self.pictures else ([], []))
+                              if self.pictures and not people else ([], []))
 
             def pics(pairs, why):
                 out = []
@@ -346,6 +423,7 @@ class ReviewApp:
                 "text": text_hits,
                 "pictures": pics(matches, "looks"),
                 "maybe": pics(maybe, "maybe"),
+                "people": people,
                 "picture_search": self.pictures is not None,
             }
 
@@ -503,6 +581,15 @@ def make_handler(app: ReviewApp, port_ref: dict):
                     if text is None:
                         return self._error(404, "no such image")
                     return self._json(200, {"text": text})
+                if rest == "api/people":
+                    return self._json(200, app.people())
+                if len(parts) == 3 and parts[:2] == ["api", "people"] and parts[2].isdigit():
+                    return self._json(200, app.person(int(parts[2])))
+                if rest.startswith("face/") and rest[5:].isdigit():
+                    data = app.face_crop(int(rest[5:]))
+                    if data is None:
+                        return self._error(404, "face not found")
+                    return self._send(200, data, "image/jpeg")
                 if rest == "api/locked":
                     return self._json(200, {**app.locked_list(), **app.vault_status()})
                 if rest == "api/duplicates":
@@ -540,6 +627,8 @@ def make_handler(app: ReviewApp, port_ref: dict):
                         im.convert("RGB").save(buf, "JPEG", quality=90)
                     return self._send(200, buf.getvalue(), "image/jpeg")
                 return self._error(404, "not found")
+            except KeyError:
+                return self._error(404, "not found")
             except PermissionError as e:
                 return self._error(403, str(e))
             except Exception as e:
@@ -573,6 +662,15 @@ def make_handler(app: ReviewApp, port_ref: dict):
                         return self._error(400, "category must be text")
                     item = app.review(int(parts[2]), category)
                     return self._json(200, {"image": item, "summary": app.summary()})
+                # api/people/<id>/name {name} | merge {into}; api/faces/<id>/not-this-person
+                if (len(parts) == 4 and parts[:2] == ["api", "people"] and parts[2].isdigit()
+                        and parts[3] in ("name", "merge")):
+                    app.person_action(int(parts[2]), parts[3], body)
+                    return self._json(200, {"people": app.people()["people"]})
+                if (len(parts) == 4 and parts[:2] == ["api", "faces"] and parts[2].isdigit()
+                        and parts[3] == "not-this-person"):
+                    app.not_this_person(int(parts[2]))
+                    return self._json(200, {"ok": True})
                 # api/vault/unlock {passphrase} | api/vault/lock
                 if rest == "api/vault/unlock":
                     pw = body.get("passphrase")

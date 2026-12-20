@@ -377,11 +377,15 @@ class Index:
         words = [w for w in words if w not in STOPWORDS] or words
         if not words:
             return []
+        from .faces import names_by_image
+
+        people = names_by_image(self.db)  # names you gave people in the photo
         hits = []
         for image_id, dest, category, norm in self.db.execute(
             f"SELECT id, dest, category, COALESCE(ocr_norm, '') FROM images WHERE {LIVE}"
         ):
-            name = normalize(Path(dest).name) + "|" + normalize(category)
+            name = (normalize(Path(dest).name) + "|" + normalize(category) + "|"
+                    + "|".join(normalize(n) for n in people.get(image_id, [])))
             if not all(w in norm or w in name for w in words):
                 continue
             # Text matches count most; several mentions rank higher.
@@ -665,6 +669,9 @@ def empty_trash(dest: Path) -> int:
             p.unlink()
             n += 1
         index.db.execute("UPDATE images SET action='deleted' WHERE id=?", (item["id"],))
+        from .faces import forget_image
+
+        forget_image(index.db, item["id"])
     index.commit()
     trash = dest / TRASH_FOLDER
     if trash.is_dir():
@@ -778,6 +785,9 @@ def lock_image(dest: Path, index: Index, image_id: int, vault) -> dict:
         index.db.execute("DELETE FROM watch_seen WHERE path IN (?, ?)",
                          (source, path_key(source)))
     index.db.execute("DELETE FROM not_duplicates WHERE a=? OR b=?", (image_id, image_id))
+    from .faces import forget_image
+
+    forget_image(index.db, image_id)  # face data is biometric: never kept for locked photos
     index.commit()
     return {"id": image_id, "still_unlocked": sorted(set(still))}
 
