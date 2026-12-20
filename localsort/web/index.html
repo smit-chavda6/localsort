@@ -4,99 +4,13 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <meta name="referrer" content="no-referrer">
-<title>LocalSort · Review</title>
-<link rel="stylesheet" href="app.css">
-<script src="app.js" defer></script>
+<meta name="color-scheme" content="dark">
+<title>LocalSort</title>
+<link rel="preload" href="./fonts/archivo-latin.woff2" as="font" type="font/woff2" crossorigin>
+  <script type="module" crossorigin src="./assets/index-yO01KZkv.js"></script>
+  <link rel="stylesheet" crossorigin href="./assets/style-DaGF4N0U.css">
 </head>
 <body>
-<header class="top">
-  <div class="brand">LocalSort <span class="muted">Review</span></div>
-  <div class="privacy" title="This page is served by LocalSort on this computer only. Nothing is loaded from or sent to the internet.">
-    <svg viewBox="0 0 16 16" aria-hidden="true"><path d="M4.5 7V5a3.5 3.5 0 0 1 7 0v2h.5a1 1 0 0 1 1 1v6a1 1 0 0 1-1 1H4a1 1 0 0 1-1-1V8a1 1 0 0 1 1-1h.5Zm1.5 0h4V5a2 2 0 1 0-4 0v2Z"/></svg>
-    Offline · your photos stay on this computer
-  </div>
-  <form class="search" id="search-form" role="search">
-    <label class="visually-hidden" for="search-input">Search photos by what they show or the text in them</label>
-    <input id="search-input" type="search" placeholder="Search photos: “beach”, “receipt”…  ( / )" autocomplete="off" maxlength="200">
-  </form>
-  <div class="progress" id="progress" aria-live="polite"></div>
-</header>
-
-<div class="layout">
-  <nav class="side" aria-label="Views">
-    <button class="nav" data-view="todo" id="nav-todo">Needs review <span class="count" id="count-todo"></span></button>
-    <button class="nav" data-view="all" id="nav-all">All photos <span class="count" id="count-all"></span></button>
-    <div class="side-label">Clean up</div>
-    <button class="nav" data-view="duplicates" id="nav-duplicates">Duplicates <span class="count" id="count-duplicates"></span></button>
-    <button class="nav" data-view="blurry" id="nav-blurry">Blurry <span class="count" id="count-blurry"></span></button>
-    <button class="nav" data-view="trash" id="nav-trash">Trash <span class="count" id="count-trash"></span></button>
-    <div class="side-label">People</div>
-    <button class="nav" data-view="people" id="nav-people">People <span class="count" id="count-people"></span></button>
-    <div class="side-label">Private</div>
-    <button class="nav" data-view="locked" id="nav-locked">
-      <span><svg class="lock-icon" viewBox="0 0 16 16" aria-hidden="true"><path d="M4.5 7V5a3.5 3.5 0 0 1 7 0v2h.5a1 1 0 0 1 1 1v6a1 1 0 0 1-1 1H4a1 1 0 0 1-1-1V8a1 1 0 0 1 1-1h.5Zm1.5 0h4V5a2 2 0 1 0-4 0v2Z"/></svg> Locked</span>
-      <span class="count" id="count-locked"></span></button>
-    <div class="side-label">Folders</div>
-    <div id="nav-cats"></div>
-  </nav>
-
-  <main>
-    <div class="toolbar">
-      <button class="btn new-photos" id="new-photos" hidden>New photos were sorted · Show them</button>
-      <button class="btn export-btn" id="export-btn" hidden>Export ZIP</button>
-      <h1 id="view-title">Needs review</h1>
-      <p class="hint" id="view-hint"></p>
-      <p class="keys" id="keys"><kbd>←</kbd><kbd>→</kbd> move · <kbd>Enter</kbd> confirm · <kbd>1</kbd>–<kbd>3</kbd> pick suggestion · <kbd>Space</kbd> enlarge</p>
-    </div>
-    <div class="grid" id="grid" role="list"></div>
-    <div class="groups" id="groups"></div>
-    <div class="empty" id="empty" hidden>
-      <div class="empty-title">All caught up</div>
-      <div class="muted">Nothing here needs your attention.</div>
-    </div>
-  </main>
-</div>
-
-<dialog id="lightbox" class="lightbox">
-  <img id="lightbox-img" alt="">
-  <form method="dialog"><button class="btn ghost" aria-label="Close">Close <kbd>Esc</kbd></button></form>
-</dialog>
-
-<dialog id="newcat" class="newcat">
-  <form method="dialog" id="newcat-form">
-    <label for="newcat-name">New folder name</label>
-    <input id="newcat-name" maxlength="60" autocomplete="off" required>
-    <div class="row">
-      <button class="btn ghost" value="cancel" formnovalidate>Cancel</button>
-      <button class="btn primary" value="ok">Move here</button>
-    </div>
-  </form>
-</dialog>
-
-<dialog id="textbox" class="textbox" aria-labelledby="textbox-title">
-  <div class="textbox-head">
-    <strong id="textbox-title">Text in photo</strong>
-    <span class="muted" id="textbox-name"></span>
-  </div>
-  <pre id="textbox-text"></pre>
-  <p class="muted small">Read on this computer. Kept only in your library's local index.</p>
-  <form method="dialog" class="row">
-    <button class="btn" type="button" id="textbox-copy">Copy text</button>
-    <button class="btn primary">Close</button>
-  </form>
-</dialog>
-
-<dialog id="exportbox" class="textbox" aria-labelledby="export-title">
-  <div class="textbox-head"><strong id="export-title">Export as ZIP</strong></div>
-  <p id="export-summary"></p>
-  <label class="check"><input type="checkbox" id="export-keep"> Keep where photos were taken (GPS location)</label>
-  <p class="muted small" id="export-note"></p>
-  <form method="dialog" class="row">
-    <button class="btn ghost" value="cancel">Cancel</button>
-    <button class="btn primary" type="button" id="export-go">Download ZIP</button>
-  </form>
-</dialog>
-
-<div class="toast" id="toast" role="status" hidden></div>
+<div id="app"></div>
 </body>
 </html>

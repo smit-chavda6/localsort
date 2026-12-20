@@ -1,0 +1,70 @@
+export interface Score { category: string; score: number }
+
+/** A photo as the LocalSort server describes it. */
+export interface Photo {
+  id: number;
+  name: string;
+  folder: string;
+  category: string;
+  confidence: number;
+  top: Score[];
+  scores?: Score[];
+  taken: string | null;
+  reviewed: boolean;
+  corrected_from: string | null;
+  learned: boolean;
+  sensitive: boolean;
+  missing: boolean;
+  width?: number | null;
+  height?: number | null;
+  size?: number | null;
+  sharpness?: number | null;
+  blurry?: boolean;
+  trashed?: boolean;
+  has_text?: boolean;
+  filed_by_text?: boolean;
+  no_text?: boolean;
+  locked?: boolean;
+  snippet?: { before: string; match: string; after: string } | null;
+  why?: "text" | "looks" | "maybe";
+  face_id?: number;
+}
+
+export interface Person { id: number; name: string | null; photos: number; cover_face: number }
+
+export interface Summary {
+  dest: string;
+  counts: Record<string, { total: number; unreviewed: number }>;
+  categories: string[];
+  review_folder: string;
+  total: number;
+  unreviewed: number;
+  duplicates: { groups: number; extras: number; reclaimable: number };
+  blurry: number;
+  trash: { count: number; bytes: number };
+  locked: { set_up: boolean; open: boolean; count: number; auto_lock_minutes: number };
+  people: number;
+}
+
+export interface DuplicateGroup { kind: "exact" | "similar"; keep: number; images: Photo[] }
+
+export interface SearchResults {
+  query: string;
+  text: Photo[];
+  pictures: Photo[];
+  maybe: Photo[];
+  people: Person[];
+  picture_search: boolean;
+}
+
+export type View =
+  | { kind: "todo" }
+  | { kind: "all" }
+  | { kind: "folder"; name: string }
+  | { kind: "search"; query: string }
+  | { kind: "duplicates" }
+  | { kind: "blurry" }
+  | { kind: "trash" }
+  | { kind: "people" }
+  | { kind: "person"; id: number }
+  | { kind: "locked" };

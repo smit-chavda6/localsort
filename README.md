@@ -68,6 +68,22 @@ To uninstall, run `install/uninstall.bat` (Windows) or
 `sh install/uninstall.sh` (Mac/Linux). It removes the app and its shortcuts,
 never your photos.
 
+### Working on the review screen (for developers)
+
+The review screen is written in **Svelte 5 + TypeScript** and compiled with
+**Vite** from `frontend/` into `localsort/web/`. The compiled files are
+committed, so people installing LocalSort don't need Node.js. After changing
+anything in `frontend/`, rebuild it:
+
+```bash
+cd frontend && npm install && npm run check && npm run build
+```
+
+It uses the bundled Archivo font (SIL Open Font License, in
+`frontend/public/fonts`). It loads nothing from the internet and follows the
+server's strict Content-Security-Policy: no inline scripts or style
+attributes.
+
 ### Install by hand (for developers)
 
 Requires Python 3.10 or newer:

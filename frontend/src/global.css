@@ -1,0 +1,96 @@
+/* LocalSort review screen: a light table for your own photos.
+   Neutral graphite surround so colours are judged truly; photos edge to edge
+   like a contact sheet; decisions marked with a grease pencil.
+   Archivo is bundled with the app (SIL OFL). Nothing loads from the internet. */
+
+@font-face {
+  font-family: "Archivo";
+  src: url("/fonts/archivo-latin.woff2") format("woff2");
+  font-weight: 100 900;
+  font-stretch: 62% 125%;
+  font-display: swap;
+  unicode-range: U+0000-00FF, U+0131, U+0152-0153, U+02BB-02BC, U+02C6, U+02DA, U+02DC,
+    U+0304, U+0308, U+0329, U+2000-206F, U+20AC, U+2122, U+2191, U+2193, U+2212, U+2215,
+    U+FEFF, U+FFFD;
+}
+@font-face {
+  font-family: "Archivo";
+  src: url("/fonts/archivo-latin-ext.woff2") format("woff2");
+  font-weight: 100 900;
+  font-stretch: 62% 125%;
+  font-display: swap;
+  unicode-range: U+0100-02BA, U+02BD-02C5, U+02C7-02CC, U+02CE-02D7, U+02DD-02FF, U+0304,
+    U+0308, U+0329, U+1D00-1DBF, U+1E00-1E9F, U+1EF2-1EFF, U+2020, U+20A0-20AB,
+    U+20AD-20C4, U+2113, U+2C60-2C7F, U+A720-A7FF;
+}
+
+:root {
+  --surround: #303132;  /* untinted: the surround must not colour the photos */
+  --raised: #3a3b3d;
+  --well: #262728;      /* behind each photo, like a light-box frame */
+  --line: #4a4b4e;
+  --paper: #ecebe7;
+  --dim: #a6a5a1;       /* 5.4:1 on the surround */
+  --amber: #edb24b;     /* grease pencil: selection, focus, keep */
+  --amber-hover: #f3c167;
+  --amber-ink: #2b2109;
+  --red: #e5533d;       /* chinagraph red: only for "remove" */
+  --red-text: #ff8b78;
+
+  --narrow: 72%;        /* heading width, like lettering on a film box */
+  --s1: 4px; --s2: 8px; --s3: 12px; --s4: 16px; --s5: 24px; --s6: 32px; --s7: 48px;
+  --t-sm: 0.8125rem; --t-md: 0.9375rem; --t-lg: 1.125rem; --t-xl: 1.625rem; --t-xxl: 2.25rem;
+  --bar-h: 56px;
+  color-scheme: dark;
+}
+
+* { box-sizing: border-box; }
+html, body { margin: 0; min-height: 100%; }
+body {
+  font: 400 var(--t-md)/1.45 "Archivo", system-ui, sans-serif;
+  font-variant-numeric: tabular-nums;
+  background: var(--surround);
+  color: var(--paper);
+  -webkit-font-smoothing: antialiased;
+}
+button, input, select, textarea { font: inherit; color: inherit; }
+button { cursor: pointer; }
+:focus-visible { outline: 2px solid var(--amber); outline-offset: 2px; }
+.sr { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }
+.muted { color: var(--dim); }
+.small { font-size: var(--t-sm); }
+kbd {
+  display: inline-block; min-width: 1.6em; padding: 0 0.35em; border-radius: 3px;
+  border: 1px solid var(--line); border-bottom-width: 2px; background: var(--raised);
+  font: 500 var(--t-sm)/1.5 "Archivo", sans-serif; text-align: center; color: var(--paper);
+}
+mark { background: rgba(237, 178, 75, 0.28); color: var(--paper); border-radius: 2px; padding: 0 1px; }
+
+/* Buttons are shared by every view. */
+.btn {
+  display: inline-flex; align-items: center; justify-content: center; gap: var(--s2);
+  height: 36px; padding: 0 var(--s4); border-radius: 6px;
+  border: 1px solid var(--line); background: var(--raised); font-weight: 500; white-space: nowrap;
+}
+.btn:hover:not(:disabled) { border-color: var(--dim); }
+.btn.primary { background: var(--amber); border-color: var(--amber); color: var(--amber-ink); font-weight: 650; }
+.btn.primary:hover:not(:disabled) { background: var(--amber-hover); }
+.btn.quiet { background: none; }
+.btn.danger { color: var(--red-text); }
+.btn.danger:hover:not(:disabled) { border-color: var(--red); }
+.btn.link { height: auto; padding: 0; border: 0; background: none; color: var(--amber); text-decoration: underline; }
+.btn:disabled { opacity: 0.45; cursor: default; }
+/* A disabled main action reads as an instruction, not a dull gold button. */
+.btn.primary:disabled { opacity: 1; background: none; border-color: var(--line); color: var(--dim); font-weight: 500; }
+.btn kbd { margin-left: 2px; }
+.btn.primary kbd { background: #f6d48f; border-color: #c48f2e; color: var(--amber-ink); }
+
+input.text, select.select {
+  height: 36px; padding: 0 var(--s3); background: var(--well);
+  border: 1px solid var(--line); border-radius: 6px;
+}
+select.select { background: var(--raised); padding: 0 var(--s2); }
+
+@media (prefers-reduced-motion: reduce) {
+  *, *::before, *::after { animation-duration: 0.01ms !important; transition-duration: 0.01ms !important; }
+}

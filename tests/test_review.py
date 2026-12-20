@@ -152,8 +152,18 @@ def test_page_has_strict_security_headers(server):
     assert "default-src 'none'" in h["Content-Security-Policy"]
     assert h["Referrer-Policy"] == "no-referrer"
     assert h["Cache-Control"] == "no-store"
-    for name in ("app.js", "app.css"):
-        assert req(port, "GET", f"/{token}/{name}")[0] == 200
+    import re
+
+    assets = re.findall(rb'(?:src|href)="\./((?:assets|fonts)/[^"]+)"', body)
+    assert any(a.endswith(b".js") for a in assets) and any(a.endswith(b".css") for a in assets)
+    for a in assets:
+        status, h, data = req(port, "GET", f"/{token}/{a.decode()}")
+        assert status == 200 and data, a
+    assert "font-src 'self'" in h.get("Content-Security-Policy", "")
+    # Only real files of known types inside the app's web folder are served.
+    for bad in ("assets/../../review_server.py", "assets/nope.js", "assets/x.py", "fonts/",
+                "..%2Fmodel.py", "index.html/../x"):
+        assert req(port, "GET", f"/{token}/{bad}")[0] == 404, bad
 
 
 def test_changes_require_custom_header_and_same_origin(server):

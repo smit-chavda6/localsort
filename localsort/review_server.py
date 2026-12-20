@@ -15,6 +15,7 @@ from __future__ import annotations
 
 import io
 import json
+import re
 import secrets
 import threading
 import webbrowser
@@ -40,12 +41,15 @@ from . import export as exporter
 
 AUTO_LOCK_SECONDS = 600  # the locked folder closes again after 10 idle minutes
 
-WEB_FILES = {"": "index.html", "app.js": "app.js", "app.css": "app.css"}
+# The review screen is built from frontend/ (Svelte + TypeScript, compiled by Vite)
+# into localsort/web. Only files in there, of these types, are ever served.
+WEB_PATH = re.compile(r"^(?:assets|fonts)/[A-Za-z0-9._-]+$")
 CONTENT_TYPES = {".html": "text/html; charset=utf-8", ".js": "text/javascript; charset=utf-8",
-                 ".css": "text/css; charset=utf-8"}
+                 ".css": "text/css; charset=utf-8", ".woff2": "font/woff2",
+                 ".txt": "text/plain; charset=utf-8"}
 SECURITY_HEADERS = {
     "Content-Security-Policy": (
-        "default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self';"
+        "default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self'; font-src 'self';"
         " connect-src 'self'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'"
     ),
     "Referrer-Policy": "no-referrer",
@@ -402,6 +406,9 @@ class ReviewApp:
             "category": item["category"],
             "confidence": item["confidence"],
             "top": [{"category": c, "score": s} for c, s in top],
+            # Every category's score, best first: the decision panel shows them all.
+            "scores": [{"category": c, "score": s}
+                       for c, s in sorted(item["scores"].items(), key=lambda kv: -kv[1])],
             "taken": item["taken"],
             "reviewed": item["reviewed"],
             "corrected_from": item["corrected_from"],
@@ -502,6 +509,20 @@ class ReviewApp:
         if category and category not in self.categories:
             self.categories.append(category)
         return self._public(updated)
+
+    def undo_review(self, image_id: int, before: dict) -> dict:
+        from .organizer import undo_review
+
+        category = before.get("category")
+        corrected = before.get("corrected_from")
+        if not isinstance(category, str) or (corrected is not None and not isinstance(corrected, str)):
+            raise ValueError("bad undo request")
+        with self.lock:
+            item = undo_review(self.dest, self.index, image_id, category,
+                               bool(before.get("reviewed")), corrected)
+            self._thumbs.pop(image_id, None)
+            self._changed()
+        return self._public(item)
 
     def image_path(self, image_id: int) -> Path | None:
         with self.lock:
@@ -615,10 +636,12 @@ def make_handler(app: ReviewApp, port_ref: dict):
                 return
             rest, query = routed
             try:
-                if rest in WEB_FILES:
-                    name = WEB_FILES[rest]
-                    body = resources.files("localsort").joinpath("web", name).read_bytes()
-                    return self._send(200, body, CONTENT_TYPES[Path(name).suffix])
+                if rest == "" or (WEB_PATH.match(rest) and Path(rest).suffix in CONTENT_TYPES):
+                    name = rest or "index.html"
+                    f = resources.files("localsort").joinpath("web", *name.split("/"))
+                    if not f.is_file():
+                        return self._error(404, "not found")
+                    return self._send(200, f.read_bytes(), CONTENT_TYPES[Path(name).suffix])
                 if rest == "api/summary":
                     return self._json(200, app.summary())
                 if rest == "api/search":
@@ -745,6 +768,12 @@ def make_handler(app: ReviewApp, port_ref: dict):
                         still = app.lock_photo(int(parts[2]))
                         return self._json(200, {"still_unlocked": still, "summary": app.summary()})
                     item = app.unlock_photo(int(parts[2]))
+                    return self._json(200, {"image": item, "summary": app.summary()})
+                # api/images/<id>/undo {category, reviewed, corrected_from}: put a
+                # review decision back the way it was.
+                if (len(parts) == 4 and parts[:2] == ["api", "images"] and parts[2].isdigit()
+                        and parts[3] == "undo"):
+                    item = app.undo_review(int(parts[2]), body)
                     return self._json(200, {"image": item, "summary": app.summary()})
                 # api/images/<id>/<trash|restore|sharp>
                 if (len(parts) == 4 and parts[:2] == ["api", "images"] and parts[2].isdigit()

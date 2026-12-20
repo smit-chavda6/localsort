@@ -676,6 +676,28 @@ def review_image(dest: Path, index: Index, image_id: int, category: str | None =
     return index.get(image_id)
 
 
+def undo_review(dest: Path, index: Index, image_id: int, category: str, reviewed: bool,
+                corrected_from: str | None) -> dict:
+    """Put a photo back in `category` with its earlier review state (for Undo)."""
+    dest = dest.resolve()
+    item = index.get(image_id)
+    if item is None:
+        raise KeyError(image_id)
+    if item["action"] not in ("copied", "moved"):
+        raise ValueError("This photo was moved to the trash; restore it instead.")
+    if category != REVIEW_FOLDER:
+        category = safe_category_name(category)
+    new_path = _move_to_category(dest, item, category)
+    index.db.execute(
+        "UPDATE images SET category=?, dest=?, reviewed=?, corrected_from=?, sensitive=?"
+        " WHERE id=?",
+        (category, str(new_path), int(reviewed), corrected_from,
+         int(category in SENSITIVE_CATEGORIES), image_id),
+    )
+    index.commit()
+    return index.get(image_id)
+
+
 def trash_image(dest: Path, index: Index, image_id: int) -> dict:
     """Move a photo to <dest>/_Trash/<same sub-path>. Nothing is deleted."""
     dest = dest.resolve()
