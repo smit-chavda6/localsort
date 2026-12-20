@@ -3,6 +3,7 @@
     localsort setup                      # one-time model download (only online step)
     localsort sort ~/Pictures/Inbox ~/Pictures/Sorted [--move] [--dry-run]
     localsort undo ~/Pictures/Sorted
+    localsort review ~/Pictures/Sorted   # check and correct categories in your browser
     localsort privacy-check
 """
 
@@ -58,6 +59,8 @@ def _cmd_sort(args) -> int:
     def show(r):
         rel = r.dest.relative_to(dest.resolve()) if r.dest and r.dest.is_relative_to(dest.resolve()) else r.dest
         msg = f"{r.confidence:5.0%}  {r.source.name}  ->  {rel}  [{r.action}]"
+        if r.learned:
+            msg += "  (learned from your reviews)"
         if r.error:
             msg += f"  {r.error}"
         print(msg)
@@ -77,6 +80,35 @@ def _cmd_undo(args) -> int:
 
     restored, skipped = undo_last(Path(args.dest))
     print(f"Undid last run: {restored} files restored, {skipped} skipped.")
+    return 0
+
+
+def _cmd_review(args) -> int:
+    privacy.enable_offline_mode()  # the page is served locally; nothing goes out
+    import threading
+
+    from .categories import load_categories
+    from .review_server import ReviewApp, run
+
+    model_dir = args.model_dir
+    lock = threading.Lock()
+    cache = {}
+
+    def embedder(img):
+        # Loaded only if needed: for images sorted before fingerprints were stored.
+        with lock:
+            if "clf" not in cache:
+                from .model import ClipClassifier
+
+                cache["clf"] = ClipClassifier({"_": ["a photo"]}, model_dir)
+        return cache["clf"].embed_images([img])[0]
+
+    try:
+        app = ReviewApp(Path(args.dest), list(load_categories(args.categories)), embedder)
+    except FileNotFoundError as e:
+        print(e, file=sys.stderr)
+        return 2
+    run(app, port=args.port, open_browser=not args.no_browser)
     return 0
 
 
@@ -106,6 +138,13 @@ def main(argv=None) -> int:
     u = sub.add_parser("undo", help="undo the last sort into DEST")
     u.add_argument("dest")
     u.set_defaults(fn=_cmd_undo)
+
+    r = sub.add_parser("review", help="check and correct categories in your browser")
+    r.add_argument("dest")
+    r.add_argument("--port", type=int, default=0, help="fixed port (default: random)")
+    r.add_argument("--no-browser", action="store_true", help="just print the link")
+    r.add_argument("--categories", help="JSON file with your own categories")
+    r.set_defaults(fn=_cmd_review)
 
     args = p.parse_args(argv)
     return args.fn(args)

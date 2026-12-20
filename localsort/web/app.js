@@ -1,0 +1,279 @@
+"use strict";
+// LocalSort review screen. Talks only to the LocalSort process on this computer
+// (same origin, enforced by the page's Content-Security-Policy).
+
+const state = {
+  view: "todo", // todo | all | category
+  category: null,
+  summary: null,
+  images: [],
+  active: 0,
+};
+const UNSURE_LABEL = "Unsure";
+const $ = (id) => document.getElementById(id);
+
+// Build DOM safely: text always goes through textContent, never innerHTML.
+function el(tag, attrs = {}, ...children) {
+  const node = document.createElement(tag);
+  for (const [k, v] of Object.entries(attrs)) {
+    if (v === undefined || v === null || v === false) continue;
+    if (k === "class") node.className = v;
+    else if (k === "text") node.textContent = v;
+    else if (k.startsWith("on")) node.addEventListener(k.slice(2), v);
+    else node.setAttribute(k, v === true ? "" : v);
+  }
+  for (const c of children.flat()) if (c != null) node.append(c);
+  return node;
+}
+
+const label = (cat) => (cat === state.summary?.review_folder ? UNSURE_LABEL : cat);
+const pct = (x) => `${Math.round(x * 100)}%`;
+
+async function api(path, body) {
+  const opts = body === undefined ? {} : {
+    method: "POST",
+    headers: { "Content-Type": "application/json", "X-LocalSort": "1" },
+    body: JSON.stringify(body),
+  };
+  const res = await fetch(path, { ...opts, cache: "no-store", credentials: "same-origin" });
+  const data = await res.json().catch(() => ({}));
+  if (!res.ok) throw new Error(data.error || `Request failed (${res.status})`);
+  return data;
+}
+
+let toastTimer;
+function toast(msg, isError = false) {
+  const t = $("toast");
+  t.textContent = msg;
+  t.className = isError ? "toast error" : "toast";
+  t.hidden = false;
+  clearTimeout(toastTimer);
+  toastTimer = setTimeout(() => (t.hidden = true), isError ? 5000 : 2200);
+}
+
+// ---------------------------------------------------------------- sidebar
+function renderSummary() {
+  const s = state.summary;
+  $("count-todo").textContent = s.unreviewed;
+  $("count-all").textContent = s.total;
+  const done = s.total - s.unreviewed;
+  $("progress").textContent = s.total ? `${done} of ${s.total} reviewed` : "";
+
+  const names = [...Object.keys(s.counts)].sort((a, b) =>
+    a === s.review_folder ? -1 : b === s.review_folder ? 1 : a.localeCompare(b));
+  $("nav-cats").replaceChildren(...names.map((cat) => {
+    const c = s.counts[cat];
+    return el("button", {
+      class: "nav", "data-view": "category", "data-category": cat,
+      "aria-current": String(state.view === "category" && state.category === cat),
+      onclick: () => setView("category", cat),
+    },
+    el("span", {}, label(cat)),
+    el("span", { class: "count", text: c.unreviewed ? `${c.unreviewed} / ${c.total}` : String(c.total) }));
+  }));
+  $("nav-todo").setAttribute("aria-current", String(state.view === "todo"));
+  $("nav-all").setAttribute("aria-current", String(state.view === "all"));
+}
+
+function viewText() {
+  if (state.view === "todo") {
+    return ["Needs review",
+      "Least certain first. Confirm what's right, move what's wrong. LocalSort learns from both."];
+  }
+  if (state.view === "all") return ["All photos", "Everything LocalSort has sorted into this folder."];
+  if (state.category === state.summary.review_folder) {
+    return [UNSURE_LABEL, "LocalSort wasn't confident about these. Pick a folder for each."];
+  }
+  return [state.category, `Photos in the ${state.category} folder.`];
+}
+
+// ---------------------------------------------------------------- cards
+function barFill(x) {
+  const i = el("i");
+  i.style.width = `${Math.round(x * 100)}%`; // CSSOM is allowed by the CSP; style="" is not
+  return i;
+}
+
+function card(img, i) {
+  const s = state.summary;
+  const low = img.confidence < 0.5;
+  const badges = [];
+  if (img.reviewed && img.corrected_from) {
+    badges.push(el("span", { class: "badge ok", text: `Moved from ${label(img.corrected_from)}` }));
+  } else if (img.reviewed) badges.push(el("span", { class: "badge ok", text: "Reviewed" }));
+  if (img.learned) badges.push(el("span", { class: "badge ok", text: "Learned from you" }));
+  if (img.sensitive) badges.push(el("span", { class: "badge warn", text: "Sensitive" }));
+  if (img.missing) badges.push(el("span", { class: "badge warn", text: "File missing" }));
+
+  const chips = img.top.map((t, k) => el("button", {
+    class: "chip" + (t.category === img.category ? " current" : ""),
+    title: `Move to ${t.category} (key ${k + 1})`,
+    onclick: () => decide(img, t.category),
+  }, el("span", { class: "k", text: String(k + 1) }), t.category, el("small", { text: pct(t.score) })));
+
+  const options = s.categories.filter((c) => c !== s.review_folder);
+  const select = el("select", { "aria-label": `Move ${img.name} to folder`, disabled: img.missing },
+    el("option", { value: "", text: "Move to…" }),
+    options.map((c) => el("option", { value: c, text: c, disabled: c === img.category })),
+    el("option", { value: "__new__", text: "+ New folder…" }));
+  select.addEventListener("change", async () => {
+    const v = select.value;
+    select.value = "";
+    if (v === "__new__") {
+      const name = await askNewFolder();
+      if (name) decide(img, name);
+    } else if (v) decide(img, v);
+  });
+
+  const isUnsure = img.category === s.review_folder;
+  const confirmBtn = el("button", {
+    class: "btn primary",
+    disabled: isUnsure || img.missing,
+    title: isUnsure ? "Pick a folder for this one" : "Keep it where it is (Enter)",
+    onclick: () => decide(img, null),
+  }, img.reviewed ? "Confirmed" : "Confirm");
+
+  const thumb = el("button", { class: "thumb", "aria-label": `Enlarge ${img.name}`, onclick: () => enlarge(img) },
+    img.missing ? el("span", { class: "missing", text: "File missing" })
+      : el("img", { src: `thumb/${img.id}`, alt: "", loading: "lazy", decoding: "async" }));
+
+  const taken = img.taken ? new Date(img.taken).toLocaleDateString(undefined, { year: "numeric", month: "short", day: "numeric" }) : "";
+  return el("article", {
+    class: "card" + (i === state.active ? " active" : ""), role: "listitem", "data-id": img.id, tabindex: "-1",
+    onclick: () => setActive(i, false),
+  },
+  thumb,
+  el("div", { class: "body" },
+    el("div", { class: "name", title: img.name, text: img.name }),
+    el("div", { class: "meta", title: img.folder, text: [taken, img.folder].filter(Boolean).join(" · ") }),
+    el("div", { class: "guess" },
+      el("span", {}, isUnsure ? "Unsure" : label(img.category)),
+      el("span", { class: "bar" + (low ? " low" : ""), role: "img", "aria-label": `${pct(img.confidence)} sure` },
+        barFill(img.confidence)),
+      el("span", { class: "pct", text: pct(img.confidence) })),
+    badges.length ? el("div", { class: "badges" }, badges) : null,
+    el("div", { class: "chips" }, chips),
+    el("div", { class: "actions" }, select, confirmBtn)));
+}
+
+function renderGrid() {
+  const [title, hint] = viewText();
+  $("view-title").textContent = title;
+  $("view-hint").textContent = hint;
+  state.active = Math.min(state.active, Math.max(0, state.images.length - 1));
+  $("grid").replaceChildren(...state.images.map(card));
+  $("empty").hidden = state.images.length > 0;
+}
+
+function setActive(i, scroll = true) {
+  if (!state.images.length) return;
+  state.active = Math.max(0, Math.min(i, state.images.length - 1));
+  document.querySelectorAll(".card").forEach((c, k) => c.classList.toggle("active", k === state.active));
+  const node = document.querySelectorAll(".card")[state.active];
+  if (scroll && node) node.scrollIntoView({ block: "nearest", behavior: "smooth" });
+}
+
+// ---------------------------------------------------------------- actions
+async function load() {
+  const q = state.view === "category"
+    ? `view=category&category=${encodeURIComponent(state.category)}` : `view=${state.view}`;
+  const [summary, list] = await Promise.all([api("api/summary"), api(`api/images?${q}`)]);
+  state.summary = summary;
+  state.images = list.images;
+  renderSummary();
+  renderGrid();
+}
+
+function setView(view, category = null) {
+  state.view = view;
+  state.category = category;
+  state.active = 0;
+  load().catch((e) => toast(e.message, true));
+  window.scrollTo({ top: 0 });
+}
+
+let busy = false;
+async function decide(img, category) {
+  if (busy || img.missing) return;
+  if (category === null && img.category === state.summary.review_folder) {
+    toast("Pick a folder for this one first.");
+    return;
+  }
+  busy = true;
+  try {
+    const res = await api(`api/images/${img.id}`, category ? { category } : {});
+    state.summary = res.summary;
+    const i = state.images.findIndex((x) => x.id === img.id);
+    const node = document.querySelector(`.card[data-id="${img.id}"]`);
+    const leaves = state.view === "todo"
+      || (state.view === "category" && res.image.category !== state.category);
+    if (leaves && node) {
+      node.classList.add("leaving");
+      await new Promise((r) => setTimeout(r, 180));
+      state.images.splice(i, 1);
+      state.active = Math.min(i, state.images.length - 1);
+    } else if (i >= 0) {
+      state.images[i] = res.image;
+      state.active = Math.min(i + 1, state.images.length - 1);
+    }
+    renderSummary();
+    renderGrid();
+    setActive(state.active);
+    toast(category && category !== img.category ? `Moved to ${category}` : `Confirmed as ${img.category}`);
+  } catch (e) {
+    toast(e.message, true);
+  } finally {
+    busy = false;
+  }
+}
+
+function enlarge(img) {
+  if (img.missing) return;
+  const box = $("lightbox");
+  const pic = $("lightbox-img");
+  pic.src = `image/${img.id}`;
+  pic.alt = img.name;
+  box.showModal();
+}
+
+function askNewFolder() {
+  return new Promise((resolve) => {
+    const dlg = $("newcat");
+    const input = $("newcat-name");
+    input.value = "";
+    dlg.addEventListener("close", () => {
+      const name = input.value.trim();
+      resolve(dlg.returnValue === "ok" && name ? name : null);
+    }, { once: true });
+    dlg.showModal();
+    input.focus();
+  });
+}
+
+// ---------------------------------------------------------------- keyboard
+document.addEventListener("keydown", (e) => {
+  if (document.querySelector("dialog[open]")) return;
+  const tag = (e.target.tagName || "").toLowerCase();
+  if (tag === "select" || tag === "input" || e.metaKey || e.ctrlKey || e.altKey) return;
+  const img = state.images[state.active];
+  const cols = Math.max(1, getComputedStyle($("grid")).gridTemplateColumns.split(" ").length);
+  switch (e.key) {
+    case "ArrowRight": setActive(state.active + 1); break;
+    case "ArrowLeft": setActive(state.active - 1); break;
+    case "ArrowDown": setActive(state.active + cols); break;
+    case "ArrowUp": setActive(state.active - cols); break;
+    case "Enter": if (img && tag !== "button") decide(img, null); else return; break;
+    case " ": if (img && tag !== "button") enlarge(img); else return; break;
+    case "1": case "2": case "3": {
+      const t = img?.top[Number(e.key) - 1];
+      if (t) decide(img, t.category);
+      break;
+    }
+    default: return;
+  }
+  e.preventDefault();
+});
+
+$("nav-todo").addEventListener("click", () => setView("todo"));
+$("nav-all").addEventListener("click", () => setView("all"));
+load().catch((e) => toast(e.message, true));

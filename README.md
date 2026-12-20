@@ -21,7 +21,8 @@ Sorted/
 | Nothing can leak by accident | While sorting, a **privacy guard** blocks every network connection and DNS lookup from the app, including to `localhost` (where a proxy could relay data out). Proxy settings are ignored. A bug or a third-party library can't phone home. |
 | You can check it yourself | `localsort privacy-check` tries to reach the internet with the guard on and shows that every attempt is blocked. |
 | No tracking | No analytics, telemetry or crash reporting. ML-library telemetry is switched off too. |
-| Results stay with your photos | Tags and confidence scores live in a SQLite file inside your destination folder (`Sorted/.localsort/index.sqlite`). |
+| Results stay with your photos | Tags, confidence scores and your review choices live in a SQLite file inside your destination folder (`Sorted/.localsort/index.sqlite`). It also stores each photo's AI fingerprint (512 numbers used for learning), which can't be turned back into the photo. |
+| The review screen is private too | It runs on `127.0.0.1` behind a secret link, loads nothing from the internet, and refuses requests from other websites. |
 | The model can't be swapped | Model files are pinned to an exact version and SHA-256 checksum; a changed file is refused. |
 
 The **only** time LocalSort uses the internet is `localsort setup`, which
@@ -73,6 +74,36 @@ Options:
 Running the same folder again skips images already sorted (matched by content
 hash), so duplicates aren't created.
 
+## Review screen
+
+Check what LocalSort decided, and fix its mistakes:
+
+```bash
+localsort review ~/Pictures/Sorted
+```
+
+This opens a page in your browser showing the least certain photos first. For
+each photo you can:
+
+- **Confirm** it (or press <kbd>Enter</kbd>) when the folder is right.
+- **Pick a suggestion** (or press <kbd>1</kbd>–<kbd>3</kbd>) to move it to
+  another folder. The file really moves on disk, keeping its year folder.
+- **Move to…** any folder, or create a new one.
+
+**It learns from you.** Every photo you confirm or move becomes an example.
+When a later photo is nearly identical to one of them (an edited copy, a burst
+shot, a re-save), it goes where you put the original, and the sort output says
+`(learned from your reviews)`. Unrelated photos are not affected.
+
+**Still private:** the page is served by LocalSort itself on `127.0.0.1`, so
+other devices on your network can't reach it. The link contains a random
+secret, so other programs and websites on your computer can't use it either.
+The page loads nothing from the internet. Thumbnails are made in memory and
+never written to disk.
+
+Options: `--no-browser` prints the link instead of opening it; `--port 8765`
+uses a fixed port.
+
 ## Your own categories
 
 No training needed: describe each folder in plain words. See
@@ -102,8 +133,8 @@ python -m pytest -q
 
 ## Roadmap
 
-Built so far: auto-categorization, smart folders, local-only mode. Next, in
-order: review screen with corrections, duplicate and blur detection, on-device
+Built so far: auto-categorization, smart folders, local-only mode, review
+screen that learns from corrections. Next, in order: duplicate and blur detection, on-device
 OCR for documents, keyword search over tags, watch folders, a locked folder for
 sensitive images, and on-device face grouping. A cloud mode, if ever added,
 will be opt-in per folder and off by default.

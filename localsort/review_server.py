@@ -1,0 +1,291 @@
+"""Review screen: a small web page served only to this computer.
+
+Privacy and safety:
+- Listens on 127.0.0.1 only, so other devices on your Wi-Fi can't reach it.
+- Every URL contains a random secret, so other programs and websites on this
+  computer can't guess it.
+- Requests whose Host header isn't 127.0.0.1/localhost are refused (stops
+  "DNS rebinding" tricks from websites).
+- Changes need a custom header that other websites' scripts can't send.
+- The page loads nothing from the internet (enforced by Content-Security-Policy),
+  and the offline guard blocks this process from making any outbound connection.
+"""
+
+from __future__ import annotations
+
+import io
+import json
+import secrets
+import threading
+import webbrowser
+from collections import OrderedDict
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from importlib import resources
+from pathlib import Path
+from urllib.parse import parse_qs, urlparse
+
+from PIL import Image, ImageOps
+
+from .organizer import REVIEW_FOLDER, Index, _is_within, review_image
+
+WEB_FILES = {"": "index.html", "app.js": "app.js", "app.css": "app.css"}
+CONTENT_TYPES = {".html": "text/html; charset=utf-8", ".js": "text/javascript; charset=utf-8",
+                 ".css": "text/css; charset=utf-8"}
+SECURITY_HEADERS = {
+    "Content-Security-Policy": (
+        "default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self';"
+        " connect-src 'self'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'"
+    ),
+    "Referrer-Policy": "no-referrer",
+    "X-Content-Type-Options": "nosniff",
+    "X-Frame-Options": "DENY",
+    "Cross-Origin-Resource-Policy": "same-origin",
+    "Cache-Control": "no-store",
+}
+THUMB_SIZE = 480
+CSRF_HEADER = "X-LocalSort"
+
+
+class ReviewApp:
+    """State shared by all requests: the destination folder, its index, and helpers."""
+
+    def __init__(self, dest: Path, categories: list[str], embedder=None):
+        self.dest = Path(dest).resolve()
+        if not (self.dest / ".localsort" / "index.sqlite").is_file():
+            raise FileNotFoundError(
+                f"No LocalSort index in {self.dest}. Sort some images into it first."
+            )
+        self.categories = categories
+        self.embedder = embedder  # callable(Image) -> embedding, or None
+        self.token = secrets.token_urlsafe(24)
+        self.lock = threading.Lock()  # SQLite connection + file moves, one at a time
+        self.index = Index(self.dest)
+        self._thumbs: OrderedDict[int, bytes] = OrderedDict()
+
+    # --- data --------------------------------------------------------------
+    def summary(self) -> dict:
+        with self.lock:
+            counts = self.index.category_counts()
+        names = sorted(set(self.categories) | set(counts) - {REVIEW_FOLDER})
+        todo = sum(c["unreviewed"] for c in counts.values())
+        total = sum(c["total"] for c in counts.values())
+        return {
+            "dest": str(self.dest),
+            "counts": counts,
+            "categories": names,
+            "review_folder": REVIEW_FOLDER,
+            "total": total,
+            "unreviewed": todo,
+        }
+
+    def images(self, view: str, category: str | None) -> list[dict]:
+        with self.lock:
+            if view == "todo":
+                items = self.index.list_images(unreviewed_only=True)
+            elif view == "category" and category:
+                items = self.index.list_images(category=category)
+            else:
+                items = self.index.list_images()
+        return [self._public(i) for i in items]
+
+    def _public(self, item: dict) -> dict:
+        path = Path(item["dest"])
+        top = sorted(item["scores"].items(), key=lambda kv: -kv[1])[:3]
+        return {
+            "id": item["id"],
+            "name": path.name,
+            "folder": str(path.parent.relative_to(self.dest)) if _is_within(path, self.dest) else "",
+            "category": item["category"],
+            "confidence": item["confidence"],
+            "top": [{"category": c, "score": s} for c, s in top],
+            "taken": item["taken"],
+            "reviewed": item["reviewed"],
+            "corrected_from": item["corrected_from"],
+            "learned": item["learned"],
+            "sensitive": item["sensitive"],
+            "missing": not path.is_file(),
+        }
+
+    def review(self, image_id: int, category: str | None) -> dict:
+        with self.lock:
+            item = self.index.get(image_id)
+            if item is None:
+                raise KeyError(image_id)
+            # Older sorts didn't store a fingerprint; make one now so the sorter
+            # can learn from this review.
+            if not item["has_embedding"] and self.embedder is not None:
+                try:
+                    with Image.open(item["dest"]) as im:
+                        self.index.set_embedding(image_id, self.embedder(im))
+                except Exception:
+                    pass  # learning is a bonus; never block a review on it
+            updated = review_image(self.dest, self.index, image_id, category)
+            self._thumbs.pop(image_id, None)
+        if category and category not in self.categories:
+            self.categories.append(category)
+        return self._public(updated)
+
+    def image_path(self, image_id: int) -> Path | None:
+        with self.lock:
+            item = self.index.get(image_id)
+        if not item:
+            return None
+        p = Path(item["dest"])
+        # Only ever serve files inside the destination folder.
+        return p if p.is_file() and _is_within(p, self.dest) else None
+
+    def thumbnail(self, image_id: int) -> bytes | None:
+        if image_id in self._thumbs:
+            self._thumbs.move_to_end(image_id)
+            return self._thumbs[image_id]
+        p = self.image_path(image_id)
+        if p is None:
+            return None
+        with Image.open(p) as im:
+            im = ImageOps.exif_transpose(im)
+            im.thumbnail((THUMB_SIZE, THUMB_SIZE))
+            buf = io.BytesIO()
+            im.convert("RGB").save(buf, "JPEG", quality=82)
+        data = buf.getvalue()  # kept in memory only; no thumbnail files are written
+        self._thumbs[image_id] = data
+        while len(self._thumbs) > 300:
+            self._thumbs.popitem(last=False)
+        return data
+
+
+def make_handler(app: ReviewApp, port_ref: dict):
+    class Handler(BaseHTTPRequestHandler):
+        server_version = "LocalSort"
+        sys_version = ""
+
+        def log_message(self, *args):  # keep file names out of the terminal log
+            pass
+
+        # --- helpers ---
+        def _send(self, code: int, body: bytes, ctype: str, extra: dict | None = None):
+            self.send_response(code)
+            self.send_header("Content-Type", ctype)
+            self.send_header("Content-Length", str(len(body)))
+            for k, v in {**SECURITY_HEADERS, **(extra or {})}.items():
+                self.send_header(k, v)
+            self.end_headers()
+            if self.command != "HEAD":
+                self.wfile.write(body)
+
+        def _json(self, code: int, obj):
+            self._send(code, json.dumps(obj).encode(), "application/json")
+
+        def _error(self, code: int, msg: str):
+            self._json(code, {"error": msg})
+
+        def _route(self) -> tuple[str, dict] | None:
+            host = (self.headers.get("Host") or "").lower()
+            if host not in (f"127.0.0.1:{port_ref['port']}", f"localhost:{port_ref['port']}"):
+                self._send(421, b"Wrong host", "text/plain")
+                return None
+            url = urlparse(self.path)
+            parts = url.path.split("/", 2)  # ['', token, rest]
+            if len(parts) < 2 or not secrets.compare_digest(parts[1], app.token):
+                self._send(404, b"Not found", "text/plain")
+                return None
+            if len(parts) == 2:  # /token -> /token/ so relative URLs work
+                self._send(308, b"", "text/plain", {"Location": f"/{app.token}/"})
+                return None
+            return parts[2], parse_qs(url.query)
+
+        # --- GET ---
+        def do_GET(self):
+            routed = self._route()
+            if routed is None:
+                return
+            rest, query = routed
+            try:
+                if rest in WEB_FILES:
+                    name = WEB_FILES[rest]
+                    body = resources.files("localsort").joinpath("web", name).read_bytes()
+                    return self._send(200, body, CONTENT_TYPES[Path(name).suffix])
+                if rest == "api/summary":
+                    return self._json(200, app.summary())
+                if rest == "api/images":
+                    view = (query.get("view") or ["todo"])[0]
+                    cat = (query.get("category") or [None])[0]
+                    return self._json(200, {"images": app.images(view, cat)})
+                if rest.startswith("thumb/") or rest.startswith("image/"):
+                    kind, _, raw_id = rest.partition("/")
+                    if not raw_id.isdigit():
+                        return self._error(404, "not found")
+                    if kind == "thumb":
+                        data = app.thumbnail(int(raw_id))
+                        if data is None:
+                            return self._error(404, "image missing")
+                        return self._send(200, data, "image/jpeg")
+                    p = app.image_path(int(raw_id))
+                    if p is None:
+                        return self._error(404, "image missing")
+                    with Image.open(p) as im:  # re-encode so any format displays
+                        im = ImageOps.exif_transpose(im)
+                        im.thumbnail((2400, 2400))
+                        buf = io.BytesIO()
+                        im.convert("RGB").save(buf, "JPEG", quality=90)
+                    return self._send(200, buf.getvalue(), "image/jpeg")
+                return self._error(404, "not found")
+            except Exception as e:
+                return self._error(500, str(e))
+
+        do_HEAD = do_GET
+
+        # --- POST ---
+        def do_POST(self):
+            routed = self._route()
+            if routed is None:
+                return
+            rest, _ = routed
+            if self.headers.get(CSRF_HEADER) != "1":
+                return self._error(403, "missing header")
+            origin = self.headers.get("Origin")
+            if origin and origin not in (
+                f"http://127.0.0.1:{port_ref['port']}", f"http://localhost:{port_ref['port']}"
+            ):
+                return self._error(403, "bad origin")
+            if not rest.startswith("api/images/") or not rest.rsplit("/", 1)[1].isdigit():
+                return self._error(404, "not found")
+            try:
+                length = min(int(self.headers.get("Content-Length") or 0), 10_000)
+                body = json.loads(self.rfile.read(length) or b"{}")
+                category = body.get("category")
+                if category is not None and not isinstance(category, str):
+                    return self._error(400, "category must be text")
+                item = app.review(int(rest.rsplit("/", 1)[1]), category)
+                return self._json(200, {"image": item, "summary": app.summary()})
+            except KeyError:
+                return self._error(404, "no such image")
+            except (ValueError, FileNotFoundError) as e:
+                return self._error(400, str(e))
+            except Exception as e:
+                return self._error(500, str(e))
+
+    return Handler
+
+
+def start_server(app: ReviewApp, port: int = 0) -> tuple[ThreadingHTTPServer, str]:
+    port_ref = {"port": port}
+    server = ThreadingHTTPServer(("127.0.0.1", port), make_handler(app, port_ref))
+    server.daemon_threads = True
+    port_ref["port"] = server.server_address[1]
+    url = f"http://127.0.0.1:{port_ref['port']}/{app.token}/"
+    return server, url
+
+
+def run(app: ReviewApp, port: int = 0, open_browser: bool = True) -> None:
+    server, url = start_server(app, port)
+    print("Review screen (only reachable from this computer):")
+    print(f"  {url}")
+    print("Press Ctrl+C to stop.")
+    if open_browser:
+        threading.Timer(0.3, lambda: webbrowser.open(url)).start()
+    try:
+        server.serve_forever()
+    except KeyboardInterrupt:
+        print("\nStopped.")
+    finally:
+        server.server_close()

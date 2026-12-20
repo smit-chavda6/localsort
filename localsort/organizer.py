@@ -21,6 +21,7 @@ from typing import Callable, Iterable, Protocol
 from PIL import Image
 
 from .categories import SENSITIVE_CATEGORIES
+from .learning import ExampleBank, apply_examples, to_blob
 
 IMAGE_EXTS = {".jpg", ".jpeg", ".png", ".webp", ".bmp", ".gif", ".tif", ".tiff"}
 try:  # Optional HEIC/HEIF support (iPhone photos)
@@ -47,6 +48,7 @@ class SortResult:
     confidence: float
     action: str  # copied | moved | skipped-duplicate | error | planned
     error: str | None = None
+    learned: bool = False  # category came from your past corrections
 
 
 @dataclass
@@ -135,7 +137,8 @@ class Index:
     def __init__(self, dest: Path):
         d = dest / INDEX_DIR
         d.mkdir(parents=True, exist_ok=True)
-        self.db = sqlite3.connect(d / "index.sqlite")
+        # Shared across the review server's threads, which take turns via a lock.
+        self.db = sqlite3.connect(d / "index.sqlite", check_same_thread=False)
         self.db.executescript(
             """
             CREATE TABLE IF NOT EXISTS images (
@@ -151,6 +154,17 @@ class Index:
             );
             """
         )
+        # Columns added in v0.2 (review screen). Older indexes are upgraded in place.
+        have = {r[1] for r in self.db.execute("PRAGMA table_info(images)")}
+        for col, decl in (
+            ("reviewed", "INTEGER DEFAULT 0"),
+            ("corrected_from", "TEXT"),
+            ("embedding", "BLOB"),
+            ("learned", "INTEGER DEFAULT 0"),
+        ):
+            if col not in have:
+                self.db.execute(f"ALTER TABLE images ADD COLUMN {col} {decl}")
+        self.db.commit()
 
     def known_hash(self, sha: str) -> str | None:
         row = self.db.execute(
@@ -167,16 +181,75 @@ class Index:
         )
         self.db.commit()
 
-    def add(self, run_id, r: SortResult, sha, scores, taken) -> None:
+    def add(self, run_id, r: SortResult, sha, scores, taken, embedding=None) -> None:
         self.db.execute(
             "INSERT OR REPLACE INTO images(run_id, source, dest, sha256, category, confidence,"
-            " scores, taken, sensitive, action, created) VALUES (?,?,?,?,?,?,?,?,?,?,?)",
+            " scores, taken, sensitive, action, created, embedding, learned)"
+            " VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?)",
             (
                 run_id, str(r.source), str(r.dest), sha, r.category, r.confidence,
                 json.dumps(scores), taken.isoformat(), int(r.category in SENSITIVE_CATEGORIES),
-                r.action, time.time(),
+                r.action, time.time(), to_blob(embedding), int(r.learned),
             ),
         )
+
+    # --- review screen ------------------------------------------------------
+    COLUMNS = (
+        "id, dest, category, confidence, scores, taken, reviewed, corrected_from, learned,"
+        " sensitive, embedding IS NOT NULL"
+    )
+
+    def _row(self, row) -> dict:
+        keys = ("id", "dest", "category", "confidence", "scores", "taken", "reviewed",
+                "corrected_from", "learned", "sensitive", "has_embedding")
+        d = dict(zip(keys, row))
+        d["scores"] = json.loads(d["scores"] or "{}")
+        for k in ("reviewed", "learned", "sensitive", "has_embedding"):
+            d[k] = bool(d[k])
+        return d
+
+    def list_images(self, category: str | None = None, unreviewed_only: bool = False,
+                    max_confidence: float | None = None) -> list[dict]:
+        q = f"SELECT {self.COLUMNS} FROM images WHERE action IN ('copied','moved')"
+        args: list = []
+        if category:
+            q += " AND category=?"
+            args.append(category)
+        if unreviewed_only:
+            q += " AND reviewed=0"
+        if max_confidence is not None:
+            q += " AND confidence<?"
+            args.append(max_confidence)
+        q += " ORDER BY reviewed ASC, confidence ASC, id ASC"
+        return [self._row(r) for r in self.db.execute(q, args)]
+
+    def get(self, image_id: int) -> dict | None:
+        row = self.db.execute(
+            f"SELECT {self.COLUMNS} FROM images WHERE id=?", (image_id,)
+        ).fetchone()
+        return self._row(row) if row else None
+
+    def category_counts(self) -> dict[str, dict[str, int]]:
+        out = {}
+        for cat, total, todo in self.db.execute(
+            "SELECT category, COUNT(*), SUM(reviewed=0) FROM images"
+            " WHERE action IN ('copied','moved') GROUP BY category ORDER BY category"
+        ):
+            out[cat] = {"total": total, "unreviewed": todo or 0}
+        return out
+
+    def set_embedding(self, image_id: int, embedding) -> None:
+        self.db.execute("UPDATE images SET embedding=? WHERE id=?", (to_blob(embedding), image_id))
+        self.db.commit()
+
+    def examples(self) -> ExampleBank | None:
+        """Images you confirmed or corrected, used to sort similar ones the same way."""
+        rows = self.db.execute(
+            "SELECT embedding, category FROM images WHERE reviewed=1 AND embedding IS NOT NULL"
+            " AND category != ?",
+            (REVIEW_FOLDER,),
+        ).fetchall()
+        return ExampleBank.from_rows(rows)
 
     def commit(self) -> None:
         self.db.commit()
@@ -222,6 +295,10 @@ def sort_images(
     index = None if opts.dry_run else Index(dest)
     if index:
         index.add_run(run.run_id, src, opts.move)
+    # Your past corrections in this destination (read-only during a dry run).
+    examples = None
+    if (dest / INDEX_DIR / "index.sqlite").is_file():
+        examples = (index or Index(dest)).examples()
 
     for batch in _batched(images, opts.batch_size):
         loaded, ok_paths = [], []
@@ -238,12 +315,13 @@ def sort_images(
                     progress(r)
         if not loaded:
             continue
-        preds = classifier.classify(loaded)
+        preds = apply_examples(classifier.classify(loaded), examples)
         for p, im, pred in zip(ok_paths, loaded, preds):
             category = pred.category if pred.confidence >= opts.min_confidence else REVIEW_FOLDER
             taken = photo_date(p, im)
             folder = target_folder(dest, category, taken, opts.by_month)
-            r = SortResult(p, folder / p.name, category, pred.confidence, "planned")
+            r = SortResult(p, folder / p.name, category, pred.confidence, "planned",
+                           learned=getattr(pred, "learned", False))
             try:
                 if not opts.dry_run:
                     sha = file_sha256(p)
@@ -259,7 +337,8 @@ def sort_images(
                         else:
                             shutil.copy2(p, r.dest)
                             r.action = "copied"
-                        index.add(run.run_id, r, sha, pred.scores, taken)
+                        index.add(run.run_id, r, sha, pred.scores, taken,
+                                  getattr(pred, "embedding", None))
             except Exception as e:
                 r.action, r.error = "error", str(e)
             run.results.append(r)
@@ -269,6 +348,63 @@ def sort_images(
         if index:
             index.commit()
     return run
+
+
+def safe_category_name(name: str) -> str:
+    """Validate a folder name typed by the user. Rejects anything path-like."""
+    name = name.strip()
+    bad = set('<>:"/\\|?*')
+    if not name or name.startswith(".") or name.endswith(".") or any(c in bad or ord(c) < 32 for c in name):
+        raise ValueError(
+            "Folder names can't be empty, start with a dot, or contain < > : \" / \\ | ? *"
+        )
+    if len(name) > 60:
+        raise ValueError("Folder names can be at most 60 characters.")
+    return name
+
+
+def _remove_empty_parents(start: Path, dest: Path) -> None:
+    parent = start
+    while parent != dest and _is_within(parent, dest):
+        try:
+            parent.rmdir()
+        except OSError:
+            break
+        parent = parent.parent
+
+
+def review_image(dest: Path, index: Index, image_id: int, category: str | None = None) -> dict:
+    """Confirm an image's category, or move it to a different one.
+
+    The file moves from <dest>/<Old>/<rest> to <dest>/<New>/<rest>, keeping the
+    year/month folders. The image is marked reviewed, so it becomes an example
+    the sorter learns from.
+    """
+    dest = dest.resolve()
+    item = index.get(image_id)
+    if item is None:
+        raise KeyError(f"No image with id {image_id}")
+    old = Path(item["dest"])
+    new_cat = safe_category_name(category) if category else item["category"]
+    if new_cat == REVIEW_FOLDER:
+        raise ValueError("Pick a real category; _Review is only for unsure images.")
+    new_path = old
+    if new_cat != item["category"]:
+        if not old.is_file():
+            raise FileNotFoundError(f"File is missing: {old}")
+        rel = old.relative_to(dest / item["category"])  # e.g. 2024/07/IMG.jpg
+        new_path = unique_path(dest / new_cat / rel)
+        new_path.parent.mkdir(parents=True, exist_ok=True)
+        shutil.move(str(old), str(new_path))
+        _remove_empty_parents(old.parent, dest)
+    index.db.execute(
+        "UPDATE images SET category=?, dest=?, reviewed=1, sensitive=?,"
+        " corrected_from=CASE WHEN ?<>category THEN COALESCE(corrected_from, category)"
+        " ELSE corrected_from END WHERE id=?",
+        (new_cat, str(new_path), int(new_cat in SENSITIVE_CATEGORIES), new_cat, image_id),
+    )
+    index.commit()
+    return index.get(image_id)
 
 
 def undo_last(dest: Path) -> tuple[int, int]:
@@ -300,13 +436,7 @@ def undo_last(dest: Path) -> tuple[int, int]:
             continue
         index.db.execute("DELETE FROM images WHERE id=?", (row_id,))
         restored += 1
-        # Remove now-empty year/month/category folders.
-        for parent in (dpath.parent, dpath.parent.parent, dpath.parent.parent.parent):
-            try:
-                if parent != dest and _is_within(parent, dest):
-                    parent.rmdir()
-            except OSError:
-                break
+        _remove_empty_parents(dpath.parent, dest)  # now-empty year/category folders
     index.db.execute("UPDATE runs SET undone=1 WHERE run_id=?", (run_id,))
     index.commit()
     return restored, skipped

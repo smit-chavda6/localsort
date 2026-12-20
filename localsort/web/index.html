@@ -1,0 +1,61 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="referrer" content="no-referrer">
+<title>LocalSort · Review</title>
+<link rel="stylesheet" href="app.css">
+<script src="app.js" defer></script>
+</head>
+<body>
+<header class="top">
+  <div class="brand">LocalSort <span class="muted">Review</span></div>
+  <div class="privacy" title="This page is served by LocalSort on this computer only. Nothing is loaded from or sent to the internet.">
+    <svg viewBox="0 0 16 16" aria-hidden="true"><path d="M4.5 7V5a3.5 3.5 0 0 1 7 0v2h.5a1 1 0 0 1 1 1v6a1 1 0 0 1-1 1H4a1 1 0 0 1-1-1V8a1 1 0 0 1 1-1h.5Zm1.5 0h4V5a2 2 0 1 0-4 0v2Z"/></svg>
+    Offline · your photos stay on this computer
+  </div>
+  <div class="progress" id="progress" aria-live="polite"></div>
+</header>
+
+<div class="layout">
+  <nav class="side" aria-label="Views">
+    <button class="nav" data-view="todo" id="nav-todo">Needs review <span class="count" id="count-todo"></span></button>
+    <button class="nav" data-view="all" id="nav-all">All photos <span class="count" id="count-all"></span></button>
+    <div class="side-label">Folders</div>
+    <div id="nav-cats"></div>
+  </nav>
+
+  <main>
+    <div class="toolbar">
+      <h1 id="view-title">Needs review</h1>
+      <p class="hint" id="view-hint"></p>
+      <p class="keys"><kbd>←</kbd><kbd>→</kbd> move · <kbd>Enter</kbd> confirm · <kbd>1</kbd>–<kbd>3</kbd> pick suggestion · <kbd>Space</kbd> enlarge</p>
+    </div>
+    <div class="grid" id="grid" role="list"></div>
+    <div class="empty" id="empty" hidden>
+      <div class="empty-title">All caught up</div>
+      <div class="muted">Nothing here needs your attention.</div>
+    </div>
+  </main>
+</div>
+
+<dialog id="lightbox" class="lightbox">
+  <img id="lightbox-img" alt="">
+  <form method="dialog"><button class="btn ghost" aria-label="Close">Close <kbd>Esc</kbd></button></form>
+</dialog>
+
+<dialog id="newcat" class="newcat">
+  <form method="dialog" id="newcat-form">
+    <label for="newcat-name">New folder name</label>
+    <input id="newcat-name" maxlength="60" autocomplete="off" required>
+    <div class="row">
+      <button class="btn ghost" value="cancel" formnovalidate>Cancel</button>
+      <button class="btn primary" value="ok">Move here</button>
+    </div>
+  </form>
+</dialog>
+
+<div class="toast" id="toast" role="status" hidden></div>
+</body>
+</html>

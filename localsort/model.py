@@ -97,6 +97,8 @@ class Prediction:
     category: str
     confidence: float
     scores: dict[str, float]
+    embedding: np.ndarray | None = None  # image fingerprint, kept locally for learning
+    learned: bool = False  # True when decided by your past corrections
 
 
 class ClipClassifier:
@@ -165,13 +167,14 @@ class ClipClassifier:
         probs = np.exp(logits)
         probs /= probs.sum(axis=1, keepdims=True)
         preds = []
-        for row in probs:
+        for row, vec in zip(probs, emb):
             i = int(row.argmax())
             preds.append(
                 Prediction(
                     category=self.names[i],
                     confidence=float(row[i]),
                     scores={n: float(p) for n, p in zip(self.names, row)},
+                    embedding=vec,
                 )
             )
         return preds
