@@ -2,6 +2,7 @@
   import { app } from "../lib/state.svelte";
   import type { View } from "../lib/types";
   import { groupFolders, mainOf } from "../lib/folders";
+  import { shell } from "../lib/shell.svelte";
 
   const s = $derived(app.summary);
   const reviewed = $derived(s && s.total ? (s.total - s.unreviewed) / s.total : 0);
@@ -87,6 +88,10 @@
   <p class="label">Private</p>
   {@render item("Faces", s?.people, { kind: "people" }, is("people"))}
   {@render item("Locked folder", s?.locked.count, { kind: "locked" }, is("locked"))}
+  {#if shell.on}
+    <p class="label">LocalSort</p>
+    {@render item("Settings", "", { kind: "settings" }, is("settings"))}
+  {/if}
 </nav>
 
 <style>

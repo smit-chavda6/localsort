@@ -67,24 +67,19 @@ def verify_models(model_dir: Path) -> None:
                                "Delete it and run `localsort setup` again.")
 
 
-def download_models(model_dir: Path | None = None, log=print) -> None:
-    import shutil
-    import urllib.request
-
+def download_models(model_dir: Path | None = None, log=print, progress=None) -> None:
+    """progress(file_name, file_number, done_bytes, total_bytes), if given."""
     from .model import sha256_file
+    from .setup_model import fetch
 
     d = Path(model_dir or face_model_dir())
     d.mkdir(parents=True, exist_ok=True)
-    for name, info in FACE_MODELS.items():
+    for i, (name, info) in enumerate(FACE_MODELS.items(), 1):
         target = d / name
         if not target.is_file():
             url = f"https://huggingface.co/{info['repo']}/resolve/{info['revision']}/{name}"
             log(f"Downloading {name} ...")
-            tmp = target.with_suffix(".part")
-            req = urllib.request.Request(url, headers={"User-Agent": "localsort"})
-            with urllib.request.urlopen(req, timeout=60) as resp, open(tmp, "wb") as f:
-                shutil.copyfileobj(resp, f, 1 << 20)
-            tmp.replace(target)
+            fetch(url, target, progress and (lambda dn, t, name=name, i=i: progress(name, i, dn, t)))
         if sha256_file(target) != info["sha256"]:
             target.unlink()
             raise RuntimeError(f"Checksum mismatch for {name}; the download was deleted.")

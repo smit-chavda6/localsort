@@ -4,6 +4,12 @@
   import { api, plural } from "../lib/api";
   import { app } from "../lib/state.svelte";
   import type { Person } from "../lib/types";
+  import { shell } from "../lib/shell.svelte";
+
+  async function findFaces() {
+    try { await shell.post("faces"); app.notify("Looking for faces. You can keep working."); }
+    catch (e) { app.fail(e); }
+  }
 
   let data = $state<{ enabled: boolean; people: Person[] } | null>(null);
   $effect(() => {
@@ -17,9 +23,15 @@
 {#if data && !data.enabled}
   <div class="empty">
     <h2>Face grouping is off</h2>
-    <p>To group your photos by person, run this once in a terminal. Faces are compared only on this computer, and
-      <code>localsort faces --forget</code> deletes all face data.</p>
-    <pre>localsort faces "{app.summary?.dest}"</pre>
+    {#if shell.on}
+      <p>LocalSort can group your photos by person. Faces are compared only on this computer, and nothing about
+        them ever leaves it.</p>
+      <button class="btn primary" disabled={shell.busy} onclick={findFaces}>Find faces</button>
+    {:else}
+      <p>To group your photos by person, run this once in a terminal. Faces are compared only on this computer, and
+        <code>localsort faces --forget</code> deletes all face data.</p>
+      <pre>localsort faces "{app.summary?.dest}"</pre>
+    {/if}
   </div>
 {:else if data && !data.people.length}
   <div class="empty"><h2>No one yet</h2><p>People appear here once someone is in two or more photos.</p></div>

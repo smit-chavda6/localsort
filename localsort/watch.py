@@ -104,10 +104,14 @@ class Watcher:
             del self._pending[p]
         return ready
 
-    def scan_once(self, progress: Callable[[SortResult], None] | None = None) -> list[SortResult]:
+    def scan_once(self, progress: Callable[[SortResult], None] | None = None,
+                  found: Callable[[int], None] | None = None) -> list[SortResult]:
+        """Sort what's ready. found(n) is told how many photos each folder has ready."""
         results: list[SortResult] = []
         for source in self.sources:
             ready = self.ready_files(source)
+            if found:
+                found(len(ready))
             if not ready:
                 continue
             keys = dict(ready)

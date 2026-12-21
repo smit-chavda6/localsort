@@ -17,6 +17,9 @@ class AppState {
   keysOpen = $state(false);
   exportQuery = $state<URLSearchParams | null>(null);
   newFolder = $state<((name: string | null) => void) | null>(null);
+  confirming = $state<{ title: string; text: string; ok: string; danger: boolean;
+                        answer: (yes: boolean) => void } | null>(null);
+  askingPath = $state<{ title: string; text: string; answer: (path: string | null) => void } | null>(null);
   private undoStack: UndoStep[] = [];
   private toastTimer: ReturnType<typeof setTimeout> | undefined;
   private knownTotal: number | null = null;
@@ -72,6 +75,16 @@ class AppState {
   /** Ask for a new folder name; resolves null if cancelled. */
   askNewFolder(): Promise<string | null> {
     return new Promise((resolve) => { this.newFolder = resolve; });
+  }
+
+  /** A yes/no question in a dialog of our own (the window may not show browser ones). */
+  confirm(title: string, text: string, ok: string, danger = false): Promise<boolean> {
+    return new Promise((answer) => { this.confirming = { title, text, ok, danger, answer }; });
+  }
+
+  /** Ask for a folder path by typing it (when there's no folder picker). */
+  askPath(title: string, text: string): Promise<string | null> {
+    return new Promise((answer) => { this.askingPath = { title, text, answer }; });
   }
 
   async undo() {

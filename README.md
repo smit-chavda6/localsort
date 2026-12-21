@@ -64,18 +64,38 @@ unplug the internet for good.
 
    It installs LocalSort into its own folder (`~/.localsort/app`), so nothing
    else on your computer changes. It downloads the AI models once (about
-   190 MB, plus about 250 MB of Python packages) and puts a **LocalSort**
+   200 MB, plus a few hundred MB of Python packages) and puts a **LocalSort**
    shortcut on your Desktop. iPhone photos (HEIC) are supported.
-4. **Double-click LocalSort.** The first time, it asks which folder has your
-   photos and where the sorted copy should go. Press Enter to accept the
-   suggestions. It then sorts your photos and opens the review screen in your
-   browser. Each time you open it again, it sorts new photos only. It
-   **copies**, so your original photos are never moved or changed. To choose
-   different folders, run `localsort start --reset`.
+4. **Double-click LocalSort.** It opens in its own window; no terminal. The
+   first time, choose the folders with your photos and where the sorted
+   library should go (copy or move, watch for new photos, faces on or off),
+   then click **Start sorting**. You see the progress, then the review screen.
 
 To uninstall, run `install/uninstall.bat` (Windows) or
 `sh install/uninstall.sh` (Mac/Linux). It removes the app and its shortcuts,
 never your photos.
+
+## The LocalSort window
+
+Everything is a button; you never need a terminal:
+
+- **Add photos** (top bar): check your photo folders for new photos now, or
+  sort another folder once. While LocalSort is open it also sorts new photos
+  in your folders by itself (turn this off in Settings).
+- **Settings**: your photo folders, copy or move, creating new folders,
+  faces, the library location (**Show in file manager**, **Open another
+  library**), and the AI model download if it's missing.
+- **Locked folder**: set it up with a passphrase; the recovery key is shown
+  once, to write down.
+- **Faces**: **Find faces** groups photos by person, on this computer.
+- **Trash**: **Empty trash** deletes for good, after asking.
+- **Export ZIP**: you choose where to save it.
+
+The window is the computer's own web view (Edge WebView2 on Windows, Qt on
+Linux) showing LocalSort's screen from this computer. If it can't open, for
+example because a Linux system lacks its libraries, LocalSort opens in your
+web browser instead, still only reachable from this computer. Start it from a
+terminal with `localsort app` (or `localsort app --browser`).
 
 ### Working on the review screen (for developers)
 

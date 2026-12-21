@@ -21,7 +21,29 @@ from .model import (
 )
 
 
-def download_model(model_dir: Path | None = None, log=print) -> Path:
+def fetch(url: str, target: Path, progress=None) -> None:
+    """Download `url` to `target` (via a .part file). progress(done, total) as it goes."""
+    tmp = target.with_suffix(target.suffix + ".part")
+    req = urllib.request.Request(url, headers={"User-Agent": "localsort"})
+    with urllib.request.urlopen(req, timeout=60) as resp, open(tmp, "wb") as f:
+        total = int(resp.headers.get("Content-Length") or 0)
+        done = 0
+        while True:
+            chunk = resp.read(1 << 20)
+            if not chunk:
+                break
+            f.write(chunk)
+            done += len(chunk)
+            if progress:
+                progress(done, total)
+    tmp.replace(target)
+
+
+def download_model(model_dir: Path | None = None, log=print, progress=None) -> Path:
+    """progress(file_name, file_number, file_count, done_bytes, total_bytes), if given."""
+    from .faces import FACE_MODELS
+
+    count = len(MODEL_FILES) + len(FACE_MODELS)
     model_dir = Path(model_dir or default_model_dir())
     model_dir.mkdir(parents=True, exist_ok=True)
     hashes = {}
@@ -30,11 +52,9 @@ def download_model(model_dir: Path | None = None, log=print) -> Path:
         if not target.is_file():
             url = f"https://huggingface.co/{MODEL_REPO}/resolve/{MODEL_REVISION}/{remote}"
             log(f"Downloading {name} ...")
-            tmp = target.with_suffix(target.suffix + ".part")
-            req = urllib.request.Request(url, headers={"User-Agent": "localsort"})
-            with urllib.request.urlopen(req, timeout=60) as resp, open(tmp, "wb") as f:
-                shutil.copyfileobj(resp, f, 1 << 20)
-            tmp.replace(target)
+            number = list(MODEL_FILES).index(name) + 1
+            fetch(url, target, progress and (
+                lambda d, t, name=name, number=number: progress(name, number, count, d, t)))
         digest = sha256_file(target)
         expected = MODEL_SHA256.get(name)
         if expected and digest != expected:
@@ -56,6 +76,7 @@ def download_model(model_dir: Path | None = None, log=print) -> Path:
     # only runs when you ask for it with `localsort faces`.
     from .faces import download_models
 
-    download_models(log=log)
+    download_models(log=log, progress=progress and (
+        lambda name, i, d, t: progress(name, len(MODEL_FILES) + i, count, d, t)))
     log("Face models ready (used only if you run `localsort faces`).")
     return model_dir

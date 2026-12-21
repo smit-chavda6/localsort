@@ -69,4 +69,5 @@ export type View =
   | { kind: "trash" }
   | { kind: "people" }
   | { kind: "person"; id: number }
-  | { kind: "locked" };
+  | { kind: "locked" }
+  | { kind: "settings" };

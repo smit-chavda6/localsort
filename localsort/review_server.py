@@ -576,7 +576,7 @@ class ReviewApp:
         return data
 
 
-def make_handler(app: ReviewApp, port_ref: dict):
+def make_handler(app: ReviewApp, port_ref: dict, control=None):
     class Handler(BaseHTTPRequestHandler):
         server_version = "LocalSort"
         sys_version = ""
@@ -650,6 +650,10 @@ def make_handler(app: ReviewApp, port_ref: dict):
                     if not f.is_file():
                         return self._error(404, "not found")
                     return self._send(200, f.read_bytes(), CONTENT_TYPES[Path(name).suffix])
+                if rest.startswith("api/app/"):
+                    if control is None:
+                        return self._error(404, "not found")
+                    return self._json(200, control.get(rest[8:], query))
                 if rest == "api/summary":
                     return self._json(200, app.summary())
                 if rest == "api/search":
@@ -712,6 +716,8 @@ def make_handler(app: ReviewApp, port_ref: dict):
                         im.convert("RGB").save(buf, "JPEG", quality=90)
                     return self._send(200, buf.getvalue(), "image/jpeg")
                 return self._error(404, "not found")
+            except NoLibrary as e:
+                return self._error(409, str(e))
             except KeyError:
                 return self._error(404, "not found")
             except PermissionError as e:
@@ -739,6 +745,10 @@ def make_handler(app: ReviewApp, port_ref: dict):
                 body = json.loads(self.rfile.read(length) or b"{}")
                 if not isinstance(body, dict):
                     return self._error(400, "bad request")
+                if rest.startswith("api/app/"):
+                    if control is None:
+                        return self._error(404, "not found")
+                    return self._json(200, control.post(rest[8:], body))
                 parts = rest.split("/")
                 # api/images/<id>  -> confirm or move to a category
                 if len(parts) == 3 and parts[:2] == ["api", "images"] and parts[2].isdigit():
@@ -803,6 +813,8 @@ def make_handler(app: ReviewApp, port_ref: dict):
                         app.not_duplicates(ids("ids"))
                     return self._json(200, {"summary": app.summary()})
                 return self._error(404, "not found")
+            except NoLibrary as e:
+                return self._error(409, str(e))
             except KeyError:
                 return self._error(404, "no such image")
             except PermissionError as e:
@@ -815,9 +827,31 @@ def make_handler(app: ReviewApp, port_ref: dict):
     return Handler
 
 
-def start_server(app: ReviewApp, port: int = 0) -> tuple[ThreadingHTTPServer, str]:
+class NoLibrary(Exception):
+    """The desktop app has no library open yet (first run)."""
+
+
+class AppProxy:
+    """Stands in for the ReviewApp when the desktop app may not have a library
+    open yet, or opens another one: every request reaches the current one."""
+
+    def __init__(self, shell):
+        object.__setattr__(self, "_shell", shell)
+
+    def __getattr__(self, name):
+        if name == "token":
+            return self._shell.token
+        current = self._shell.app
+        if current is None:
+            raise NoLibrary("Choose your photos first.")
+        return getattr(current, name)
+
+
+def start_server(app, port: int = 0, control=None) -> tuple[ThreadingHTTPServer, str]:
+    """`app`: a ReviewApp, or an AppProxy with `control` (the desktop app's
+    actions: setup, sorting, settings...), answering under api/app/."""
     port_ref = {"port": port}
-    server = ThreadingHTTPServer(("127.0.0.1", port), make_handler(app, port_ref))
+    server = ThreadingHTTPServer(("127.0.0.1", port), make_handler(app, port_ref, control))
     server.daemon_threads = True
     port_ref["port"] = server.server_address[1]
     url = f"http://127.0.0.1:{port_ref['port']}/{app.token}/"

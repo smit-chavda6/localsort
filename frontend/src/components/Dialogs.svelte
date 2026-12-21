@@ -1,11 +1,14 @@
 <script lang="ts">
   import { api, bytes, plural } from "../lib/api";
   import { app } from "../lib/state.svelte";
+  import { shell } from "../lib/shell.svelte";
 
   let textDlg: HTMLDialogElement;
   let keysDlg: HTMLDialogElement;
   let exportDlg: HTMLDialogElement;
   let folderDlg: HTMLDialogElement;
+  let confirmDlg: HTMLDialogElement;
+  let pathDlg: HTMLDialogElement;
 
   // ---- text read from a photo
   let text = $state("");
@@ -38,10 +41,18 @@
       .then((p) => { preview = p; if (!exportDlg.open) exportDlg.showModal(); })
       .catch((e) => { app.fail(e); app.exportQuery = null; });
   });
-  function download() {
+  async function download() {
     if (!app.exportQuery) return;
     const params = new URLSearchParams(app.exportQuery);
     if (keepLocation) params.set("keep_location", "1");
+    if (shell.on) {
+      // The app window saves where you choose instead of downloading.
+      try {
+        const r = await shell.post<{ saved: string | null }>("export", { query: Object.fromEntries(params) });
+        if (r.saved) { exportDlg.close(); app.notify("Saving the ZIP…"); }
+      } catch (e) { app.fail(e); }
+      return;
+    }
     const a = document.createElement("a");
     a.href = `export.zip?${params}`;
     a.download = "";
@@ -50,6 +61,24 @@
     a.remove();
     exportDlg.close();
     app.notify("Preparing the ZIP. It will appear in your Downloads folder");
+  }
+
+  // ---- yes/no
+  $effect(() => { if (app.confirming && !confirmDlg.open) confirmDlg.showModal(); });
+  function answer(yes: boolean) {
+    app.confirming?.answer(yes);
+    app.confirming = null;
+    if (confirmDlg.open) confirmDlg.close();
+  }
+
+  // ---- typed folder path (no folder picker in a browser)
+  let typedPath = $state("");
+  $effect(() => { if (app.askingPath && !pathDlg.open) { typedPath = ""; pathDlg.showModal(); } });
+  function closePath(ok: boolean) {
+    const p = typedPath.trim().replace(/^["']|["']$/g, "");
+    app.askingPath?.answer(ok && p ? p : null);
+    app.askingPath = null;
+    if (pathDlg.open) pathDlg.close();
   }
 
   // ---- new folder
@@ -94,7 +123,7 @@
   {#if preview}
     <h2 id="export-title">Export {preview.label} as ZIP</h2>
     <p>
-      {#if preview.files}{plural(preview.files, "photo")}, about {bytes(preview.bytes)}. It's saved to your Downloads folder.
+      {#if preview.files}{plural(preview.files, "photo")}, about {bytes(preview.bytes)}. {shell.on ? "You choose where to save it." : "It's saved to your Downloads folder."}
       {:else}There are no photos to export here.{/if}
     </p>
     <label class="check"><input type="checkbox" bind:checked={keepLocation} /> Keep where each photo was taken (GPS location)</label>
@@ -113,7 +142,7 @@
     </p>
     <div class="row">
       <button class="btn quiet" onclick={() => exportDlg.close()}>Cancel</button>
-      <button class="btn primary" onclick={download} disabled={!preview.files}>Download ZIP</button>
+      <button class="btn primary" onclick={download} disabled={!preview.files}>{shell.on ? "Save ZIP…" : "Download ZIP"}</button>
     </div>
   {/if}
 </dialog>
@@ -134,6 +163,31 @@
   </form>
 </dialog>
 
+<dialog bind:this={confirmDlg} oncancel={() => answer(false)} aria-labelledby="confirm-title">
+  {#if app.confirming}
+    <h2 id="confirm-title">{app.confirming.title}</h2>
+    <p>{app.confirming.text}</p>
+    <div class="row">
+      <button class="btn quiet" onclick={() => answer(false)}>Cancel</button>
+      <button class={["btn", app.confirming.danger ? "danger" : "primary"]} onclick={() => answer(true)}>{app.confirming.ok}</button>
+    </div>
+  {/if}
+</dialog>
+
+<dialog bind:this={pathDlg} oncancel={() => closePath(false)} aria-labelledby="path-title">
+  <form onsubmit={(e) => { e.preventDefault(); closePath(true); }}>
+    <h2 id="path-title">{app.askingPath?.title}</h2>
+    <p class="muted">{app.askingPath?.text}</p>
+    <label class="field">Folder
+      <input class="text" bind:value={typedPath} required autocomplete="off" spellcheck="false" />
+    </label>
+    <div class="row">
+      <button type="button" class="btn quiet" onclick={() => closePath(false)}>Cancel</button>
+      <button class="btn primary">OK</button>
+    </div>
+  </form>
+</dialog>
+
 <style>
   dialog {
     width: min(560px, 92vw); padding: var(--s5); border: 1px solid var(--line); border-radius: 10px;
@@ -149,8 +203,4 @@
   .row { display: flex; justify-content: flex-end; gap: var(--s2); margin-top: var(--s4); }
   .keys { display: grid; grid-template-columns: auto 1fr; gap: var(--s2) var(--s4); margin: var(--s3) 0 0; }
   .keys dd { margin: 0; color: var(--dim); }
-  .check { display: flex; gap: var(--s2); align-items: center; margin: var(--s3) 0 var(--s2); }
-  .check input { width: 18px; height: 18px; accent-color: var(--amber); }
-  .field { display: flex; flex-direction: column; gap: var(--s1); margin-top: var(--s3); color: var(--dim); }
-  .field input { color: var(--paper); height: 40px; }
 </style>

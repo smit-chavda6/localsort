@@ -4,6 +4,35 @@
   import { api } from "../lib/api";
   import { app } from "../lib/state.svelte";
   import type { Photo } from "../lib/types";
+  import { shell } from "../lib/shell.svelte";
+
+  // ---- first-time setup (desktop app)
+  let newPass = $state("");
+  let again = $state("");
+  let recovery = $state("");
+  let saved = $state(false);
+  async function setUp(e: SubmitEvent) {
+    e.preventDefault();
+    error = "";
+    if (newPass !== again) { error = "The two passphrases don't match."; return; }
+    busy = true;
+    try {
+      const r = await shell.post<{ recovery_key: string }>("lock-setup", { passphrase: newPass });
+      newPass = again = "";
+      recovery = r.recovery_key;
+    } catch (err) {
+      error = err instanceof Error ? err.message : String(err);
+    } finally { busy = false; }
+  }
+  async function copyKey() {
+    try { await navigator.clipboard.writeText(recovery); app.notify("Copied. Paste it somewhere safe, not on this computer."); }
+    catch { app.notify("Couldn't copy. Write it down instead.", { error: true }); }
+  }
+  async function doneWithKey() {
+    recovery = "";
+    saved = false;
+    await app.changed();
+  }
 
   let pass = $state("");
   let error = $state("");
@@ -38,7 +67,34 @@
   }
 </script>
 
-{#if !status?.set_up}
+{#if recovery}
+  <Head title="Your recovery key" lede="Shown only this once." />
+  <div class="panel">
+    <p class="key">{recovery}</p>
+    <p>If you forget your passphrase, this key is the only way to open your locked photos. Write it down, or keep
+      it in a password manager. Not on this computer. If both are lost, nobody can recover the photos.</p>
+    <div class="line">
+      <button class="btn" onclick={copyKey}>Copy</button>
+    </div>
+    <label class="check"><input type="checkbox" bind:checked={saved} /> <span>I've saved my recovery key</span></label>
+    <button class="btn primary" disabled={!saved} onclick={doneWithKey}>Done</button>
+  </div>
+{:else if !status?.set_up && shell.on}
+  <Head title="Locked folder" lede="Encrypt passports, ID cards and other private photos with a passphrase." />
+  <form class="panel" onsubmit={setUp}>
+    <p>Choose a passphrase. A few unrelated words work well, like <i>velvet tractor ocean lamp</i>.</p>
+    <label class="field">Passphrase
+      <input class="text" type="password" bind:value={newPass} autocomplete="new-password" required minlength="8" />
+    </label>
+    <label class="field">Type it again
+      <input class="text" type="password" bind:value={again} autocomplete="new-password" required />
+    </label>
+    <p class="error" role="alert">{error}</p>
+    <button class="btn primary" disabled={busy || !newPass}>{busy ? "Setting up…" : "Set up the locked folder"}</button>
+    <p class="muted small">Then open any photo and choose Lock. Locked photos are encrypted on disk; their names,
+      dates and text too.</p>
+  </form>
+{:else if !status?.set_up}
   <Head title="Locked folder" lede="Encrypt passports, ID cards and other private photos with a passphrase." />
   <div class="panel">
     <p>Set it up once in a terminal. You'll choose a passphrase and get a recovery key to keep somewhere safe:</p>
@@ -81,4 +137,7 @@
   pre { padding: var(--s3); background: var(--well); border: 1px solid var(--line); border-radius: 6px;
         white-space: pre-wrap; word-break: break-all; font: inherit; }
   code { font: inherit; color: var(--paper); }
+  .key { padding: var(--s4); background: var(--well); border: 1px dashed var(--amber); border-radius: 6px;
+         font-size: var(--t-lg); font-weight: 600; letter-spacing: 0.04em; word-break: break-all; user-select: all; }
+  .field input { max-width: 360px; }
 </style>

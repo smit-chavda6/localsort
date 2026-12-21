@@ -57,11 +57,12 @@ if (-not (Test-Path $VenvPy)) {
 Write-Host "Installing LocalSort and its parts (this can take a few minutes)..."
 & $VenvPy -m pip install --quiet --upgrade pip
 if ($LASTEXITCODE -ne 0) { Fail "updating pip failed (see the messages above)." }
-& $VenvPy -m pip install --quiet "$Root[heic]"   # [heic]: iPhone photos
+& $VenvPy -m pip install --quiet "$Root[heic,desktop]"   # [heic]: iPhone photos; [desktop]: the app window
 if ($LASTEXITCODE -ne 0) { Fail "installing the Python packages failed (see the messages above)." }
 
-# 3. The AI models (~190 MB, once).
+# 3. The AI models (~200 MB, once).
 $LocalSort = Join-Path $App "Scripts\localsort.exe"
+$LocalSortApp = Join-Path $App "Scripts\localsort-app.exe"
 & $LocalSort setup
 if ($LASTEXITCODE -ne 0) { Fail "downloading the AI models failed. Check your internet connection and run this again." }
 
@@ -71,8 +72,7 @@ $places = @([Environment]::GetFolderPath("Desktop"), [Environment]::GetFolderPat
 foreach ($dir in $places) {
     if (-not $dir -or -not (Test-Path $dir)) { continue }
     $lnk = $shell.CreateShortcut((Join-Path $dir "LocalSort.lnk"))
-    $lnk.TargetPath = $LocalSort
-    $lnk.Arguments = "start"
+    $lnk.TargetPath = $LocalSortApp   # opens the window, no console
     $lnk.WorkingDirectory = $env:USERPROFILE
     $lnk.Description = "Private, offline photo sorter"
     $lnk.Save()
@@ -80,4 +80,4 @@ foreach ($dir in $places) {
 
 Write-Host ""
 Write-Host "Done! Double-click 'LocalSort' on your Desktop (or find it in the Start menu)." -ForegroundColor Green
-Write-Host "From a terminal you can also run:  `"$LocalSort`" start"
+Write-Host "From a terminal you can also run:  `"$LocalSort`" app"

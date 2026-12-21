@@ -1,0 +1,676 @@
+"""LocalSort as a desktop app: one window, no terminal.
+
+`localsort app` opens a window (or, without a desktop window library, your
+browser) showing the same screen as `localsort review`, plus everything you'd
+otherwise type commands for: choosing folders on first run, downloading the
+model, sorting, watching folders, finding faces, setting up the locked folder,
+emptying the trash, and saving ZIPs.
+
+Privacy is unchanged: this process runs with the privacy guard on from the
+start, so it can't reach the internet. The one-time model download runs as a
+separate `localsort setup` process, the only part of LocalSort that downloads.
+"""
+
+from __future__ import annotations
+
+import json
+import os
+import re
+import secrets
+import subprocess
+import sys
+import threading
+import time
+import traceback
+from pathlib import Path
+from urllib.parse import parse_qs, urlencode
+
+from . import privacy
+
+WATCH_INTERVAL = 10.0  # seconds between checks of the photo folders
+
+DEFAULT_SETTINGS = {
+    "sources": [],         # folders with photos to sort
+    "library": None,       # where the sorted library goes
+    "move": False,         # copy (default) or move photos into the library
+    "new_folders": True,   # create folders for photos that fit none
+    "faces": False,        # group faces (opt-in)
+    "watch": True,         # sort new photos as they arrive while the app is open
+}
+
+
+# --- settings ----------------------------------------------------------------
+def read_settings() -> dict:
+    from .start import config_path
+
+    try:
+        saved = json.loads(config_path().read_text(encoding="utf-8"))
+        if not isinstance(saved, dict):
+            saved = {}
+    except (OSError, ValueError):
+        saved = {}
+    return {**DEFAULT_SETTINGS, **{k: v for k, v in saved.items() if k in DEFAULT_SETTINGS}}
+
+
+def write_settings(settings: dict) -> None:
+    from .start import config_path, save_config
+
+    try:  # keep keys other versions may have written
+        saved = json.loads(config_path().read_text(encoding="utf-8"))
+        if not isinstance(saved, dict):
+            saved = {}
+    except (OSError, ValueError):
+        saved = {}
+    saved.update({k: settings[k] for k in DEFAULT_SETTINGS})
+    save_config(saved)
+
+
+def default_photos_folder() -> str:
+    from .start import _default_photos
+
+    return str(_default_photos())
+
+
+def default_library_folder() -> str:
+    return str(Path(default_photos_folder()) / "LocalSort Library")
+
+
+def check_folders(sources: list[str], library: str) -> tuple[list[Path], Path]:
+    """Validated photo folders and library folder; ValueError says what's wrong."""
+    if not isinstance(sources, list) or not all(isinstance(s, str) for s in sources):
+        raise ValueError("Photo folders must be a list of folder paths.")
+    if not isinstance(library, str) or not library.strip():
+        raise ValueError("Choose where the sorted library should go.")
+    lib = Path(library.strip()).expanduser().resolve()
+    paths = []
+    for s in sources:
+        src = Path(s.strip()).expanduser().resolve()
+        if not src.is_dir():
+            raise ValueError(f"Can't find the folder {src}.")
+        if src == lib:
+            raise ValueError("The library can't be the same folder as your photos.")
+        if lib in src.parents:
+            raise ValueError(f"{src} is inside the library, so LocalSort would sort its own output.")
+        if src not in paths:
+            paths.append(src)
+    return paths, lib
+
+
+# --- background jobs ---------------------------------------------------------
+class Job:
+    """One long task (sorting, downloading...) with progress for the screen."""
+
+    def __init__(self, kind: str, title: str):
+        self.id = secrets.token_hex(4)
+        self.kind, self.title = kind, title
+        self.state = "running"  # running | done | failed
+        self.step = ""
+        self.done = 0
+        self.total = 0
+        self.detail = ""
+        self.unit = "photos"  # what done/total count: photos | bytes
+        self.result: dict = {}
+        self.error: str | None = None
+        self.started = time.time()
+
+    def public(self) -> dict:
+        return {"id": self.id, "kind": self.kind, "title": self.title, "state": self.state,
+                "step": self.step, "done": self.done, "total": self.total, "unit": self.unit,
+                "detail": self.detail, "result": self.result, "error": self.error}
+
+
+# --- native window helpers -----------------------------------------------------
+class Native:
+    """Folder pickers and the like. The plain version (browser mode) has none."""
+
+    pickers = False
+
+    def pick_folder(self, title: str, start: str | None = None) -> str | None:
+        return None
+
+    def save_file(self, title: str, name: str) -> str | None:
+        return None
+
+    def reveal(self, path: Path) -> None:
+        """Show a folder in the computer's file manager."""
+        path = Path(path)
+        if sys.platform == "win32":
+            os.startfile(str(path))  # type: ignore[attr-defined]
+        elif sys.platform == "darwin":
+            subprocess.Popen(["open", str(path)])
+        else:
+            subprocess.Popen(["xdg-open", str(path)], stdout=subprocess.DEVNULL,
+                             stderr=subprocess.DEVNULL)
+
+
+class WindowNative(Native):
+    """Real folder pickers and save dialogs, from the app window."""
+
+    pickers = True
+
+    def __init__(self):
+        self.window = None  # set once the window exists
+
+    def _dialog(self, kind: str):
+        import webview
+
+        enum = getattr(webview, "FileDialog", None)
+        if enum is not None:
+            return getattr(enum, kind)
+        return getattr(webview, f"{kind}_DIALOG")
+
+    def pick_folder(self, title: str, start: str | None = None) -> str | None:
+        if self.window is None:
+            return None
+        got = self.window.create_file_dialog(self._dialog("FOLDER"),
+                                             directory=start or "")
+        if not got:
+            return None
+        return got[0] if isinstance(got, (list, tuple)) else str(got)
+
+    def save_file(self, title: str, name: str) -> str | None:
+        if self.window is None:
+            return None
+        got = self.window.create_file_dialog(self._dialog("SAVE"), save_filename=name,
+                                             file_types=("ZIP files (*.zip)",))
+        if not got:
+            return None
+        return got[0] if isinstance(got, (list, tuple)) else str(got)
+
+
+# --- the app -----------------------------------------------------------------
+class Shell:
+    """Everything the desktop app does besides the review screen itself."""
+
+    def __init__(self, native: Native | None = None, model_dir: Path | None = None):
+        self.native = native or Native()
+        self.model_dir = model_dir
+        self.token = secrets.token_urlsafe(24)
+        self.settings = read_settings()
+        self.app = None  # ReviewApp for the open library
+        self.job: Job | None = None
+        self._job_lock = threading.Lock()  # one job at a time
+        self._sort_lock = threading.Lock()  # sorting and watching take turns
+        self._classifier = None
+        self._clip = None
+        self._watch_stop: threading.Event | None = None
+        self._watch_thread: threading.Thread | None = None
+        self.watch_note = ""  # last thing the watcher did, for the settings screen
+        if self.settings["library"] and self._library_ready(Path(self.settings["library"])):
+            try:
+                self.open_library(Path(self.settings["library"]))
+            except Exception:
+                self.app = None
+
+    # --- state --------------------------------------------------------------
+    def model_ready(self) -> bool:
+        from .model import default_model_dir, model_installed
+
+        return model_installed(self.model_dir or default_model_dir())
+
+    @staticmethod
+    def _library_ready(lib: Path) -> bool:
+        return (lib / ".localsort" / "index.sqlite").is_file()
+
+    def state(self) -> dict:
+        from .faces import models_installed
+        from .ocr import available
+
+        return {
+            "app": True,
+            "pickers": self.native.pickers,
+            "model_ready": self.model_ready(),
+            "faces_ready": models_installed(),
+            "ocr_ready": available(),
+            "library": str(self.app.dest) if self.app else None,
+            "settings": self.settings,
+            "watching": bool(self._watch_thread and self._watch_thread.is_alive()),
+            "watch_note": self.watch_note,
+            "job": self.job.public() if self.job else None,
+            "defaults": {"photos": default_photos_folder(), "library": default_library_folder()},
+        }
+
+    # --- library ------------------------------------------------------------
+    def open_library(self, lib: Path) -> None:
+        from .categories import DEFAULT_CATEGORIES
+        from .model import LazyClip
+        from .organizer import Index
+        from .review_server import ReviewApp
+
+        lib = Path(lib).resolve()
+        lib.mkdir(parents=True, exist_ok=True)
+        Index(lib).commit()  # a new, empty library works too
+        if self._clip is None and self.model_ready():
+            self._clip = LazyClip.create(self.model_dir)
+        clip = self._clip
+        old = self.app
+        self.app = ReviewApp(lib, list(DEFAULT_CATEGORIES), clip.image if clip else None,
+                             clip=clip)
+        if old is not None and old.dest != lib:
+            self._classifier = None  # library folders differ per library
+        self.restart_watching()
+
+    def _changed(self) -> None:
+        """Photos were added or removed behind the review screen's back."""
+        app = self.app
+        if app is not None:
+            with app.lock:
+                app._changed()
+
+    def classifier(self):
+        if self._classifier is None:
+            from .categories import DEFAULT_CATEGORIES
+            from .model import Classifier
+
+            self._classifier = Classifier(DEFAULT_CATEGORIES, self.model_dir)
+        return self._classifier
+
+    def _options(self):
+        from .organizer import SortOptions
+
+        return SortOptions(move=bool(self.settings["move"]),
+                           new_folders=bool(self.settings["new_folders"]))
+
+    def _face_engine(self):
+        if not self.settings["faces"]:
+            return None
+        from .faces import FaceEngine, models_installed
+
+        return FaceEngine() if models_installed() else None
+
+    # --- jobs -----------------------------------------------------------------
+    def start_job(self, kind: str, title: str, work) -> Job:
+        with self._job_lock:
+            if self.job and self.job.state == "running":
+                raise ValueError(f"Please wait: {self.job.title.lower()} is still running.")
+            job = self.job = Job(kind, title)
+
+        def run():
+            try:
+                work(job)
+                job.state = "done"
+            except Exception as e:  # shown on screen; the app keeps running
+                job.error = str(e) or e.__class__.__name__
+                job.state = "failed"
+                traceback.print_exc()
+            finally:
+                self._changed()
+
+        threading.Thread(target=run, daemon=True, name=f"localsort-{kind}").start()
+        return job
+
+    def _download(self, job: Job) -> None:
+        """Runs `localsort setup` as its own process: the only one allowed online."""
+        job.step = "Downloading the AI model (once, about 200 MB)"
+        job.unit = "bytes"
+        # A packaged app runs its own commands; otherwise it's `python -m localsort`.
+        cmd = [sys.executable] if getattr(sys, "frozen", False) else [
+            sys.executable, "-m", "localsort"]
+        if self.model_dir:
+            cmd += ["--model-dir", str(self.model_dir)]
+        cmd += ["setup", "--progress"]
+        env = dict(os.environ)
+        kwargs = {}
+        if sys.platform == "win32":
+            kwargs["creationflags"] = 0x08000000  # CREATE_NO_WINDOW
+        proc = subprocess.Popen(cmd, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
+                                text=True, env=env, **kwargs)
+        assert proc.stdout is not None
+        for line in proc.stdout:
+            try:
+                msg = json.loads(line)
+            except ValueError:
+                continue
+            if msg.get("finished"):
+                break
+            job.detail = f"File {msg['number']} of {msg['count']}"
+            job.done, job.total = int(msg["done"]), int(msg["total"])
+        err = proc.stderr.read() if proc.stderr else ""
+        if proc.wait() != 0:
+            last = [ln for ln in err.strip().splitlines() if ln.strip()][-1:] or ["unknown error"]
+            raise RuntimeError("The download didn't finish. Check the internet connection "
+                               f"and try again. ({last[0][:200]})")
+        job.detail = ""
+        job.unit = "photos"
+        self._classifier = None
+        if self._clip is None and self.app is not None:
+            from .model import LazyClip
+
+            self._clip = LazyClip.create(self.model_dir)
+            self.open_library(self.app.dest)  # now with picture search
+
+    def _sort(self, job: Job, sources: list[Path]) -> None:
+        from .watch import Watcher
+
+        if not self.model_ready():
+            self._download(job)
+        if self.app is None:
+            raise RuntimeError("Choose a library folder first.")
+        job.step = "Getting ready"
+        job.done = job.total = 0
+        job.detail = ""
+        classifier = self.classifier()
+        missing = [str(s) for s in sources if not Path(s).is_dir()]
+        sources = [Path(s) for s in sources if Path(s).is_dir()]
+        if not sources:
+            raise RuntimeError("Can't find the photo folder" + (f": {missing[0]}" if missing else "."))
+        counts = {"sorted": 0, "unsure": 0, "duplicates": 0, "errors": 0}
+        new_folders: set[str] = set()
+
+        def found(n):
+            job.total += n
+            if n:
+                job.step = "Sorting photos"
+
+        def progress(r):
+            job.done += 1
+            job.detail = r.source.name
+            if r.action in ("copied", "moved"):
+                counts["sorted"] += 1
+                if r.category == "_Review":
+                    counts["unsure"] += 1
+                if r.new_folder:
+                    new_folders.add(r.category)
+            elif r.action == "skipped-duplicate":
+                counts["duplicates"] += 1
+            elif r.action == "error":
+                counts["errors"] += 1
+
+        with self._sort_lock:
+            w = Watcher(sources, self.app.dest, classifier, self._options(), settle=0.0, log=lambda m: None)
+            w.scan_once(progress, found)
+            if w._pending:  # photos still arriving: one more look
+                time.sleep(1.5)
+                w.scan_once(progress, found)
+        engine = self._face_engine()
+        if engine is not None:
+            from .faces import scan
+            from .organizer import Index
+
+            job.step, job.done, job.total, job.detail = "Finding faces", 0, 0, ""
+
+            def face_progress(n, total):
+                job.done, job.total = n, total
+
+            scan(Index(self.app.dest), engine, face_progress)
+        job.step = "Done"
+        job.detail = ""
+        job.result = {**counts, "new_folders": sorted(new_folders), "missing": missing}
+
+    # --- watching -------------------------------------------------------------
+    def restart_watching(self) -> None:
+        self.stop_watching()
+        s = self.settings
+        if s["watch"] and s["sources"] and self.app is not None and self.model_ready():
+            stop = threading.Event()
+            self._watch_stop = stop
+            self._watch_thread = threading.Thread(target=self._watch, args=(stop,), daemon=True,
+                                                  name="localsort-watch")
+            self._watch_thread.start()
+
+    def stop_watching(self) -> None:
+        if self._watch_stop is not None:
+            self._watch_stop.set()
+        self._watch_stop = None
+        self._watch_thread = None
+
+    def _watch(self, stop: threading.Event) -> None:
+        from .watch import Watcher
+
+        watcher = None
+        while not stop.wait(WATCH_INTERVAL):
+            if self.job and self.job.state == "running":
+                continue  # a sort is running; it covers the same folders
+            try:
+                sources = [Path(s) for s in self.settings["sources"] if Path(s).is_dir()]
+                if not sources or self.app is None:
+                    continue
+                if watcher is None or watcher.sources != [p.resolve() for p in sources] \
+                        or watcher.dest != self.app.dest:
+                    watcher = Watcher(sources, self.app.dest, self.classifier(), self._options(),
+                                      face_engine=self._face_engine(), log=lambda m: None)
+                watcher.opts = self._options()
+                with self._sort_lock:
+                    results = watcher.scan_once()
+                added = sum(r.action in ("copied", "moved") for r in results)
+                if added:
+                    self.watch_note = f"{time.strftime('%H:%M')}: sorted {added} new photo(s)."
+                    self._changed()
+            except Exception as e:  # keep watching
+                self.watch_note = f"{time.strftime('%H:%M')}: problem while checking: {e}"
+
+    # --- requests from the screen ----------------------------------------------
+    def get(self, what: str, query: dict) -> dict:
+        if what == "state":
+            return self.state()
+        raise KeyError(what)
+
+    def post(self, what: str, body: dict) -> dict:
+        handler = getattr(self, "do_" + what.replace("-", "_"), None)
+        if handler is None or not re.fullmatch(r"[a-z-]+", what):
+            raise KeyError(what)
+        return handler(body) or self.state()
+
+    def do_pick(self, body: dict) -> dict:
+        """Native folder picker. {path: None} when cancelled or not available."""
+        start = body.get("start") if isinstance(body.get("start"), str) else None
+        title = "Choose a folder"
+        path = self.native.pick_folder(title, start)
+        return {"path": path, "supported": self.native.pickers}
+
+    def do_setup(self, body: dict) -> dict:
+        sources, lib = check_folders(body.get("sources"), body.get("library"))
+        if not sources:
+            raise ValueError("Add at least one folder with photos.")
+        self.settings.update(
+            sources=[str(s) for s in sources], library=str(lib),
+            move=bool(body.get("move", False)), faces=bool(body.get("faces", False)),
+            watch=bool(body.get("watch", True)),
+            new_folders=bool(body.get("new_folders", True)),
+        )
+        write_settings(self.settings)
+        self.open_library(lib)
+        self.start_job("sort", "Sorting your photos", lambda job: self._sort(job, sources))
+        return None
+
+    def do_sort(self, body: dict) -> dict:
+        """Sort the photo folders now, or {folder} once without adding it."""
+        if self.app is None:
+            raise ValueError("Choose your photos first.")
+        folder = body.get("folder")
+        if folder is not None:
+            sources, _ = check_folders([folder], str(self.app.dest))
+            if body.get("remember"):
+                self.settings["sources"] = list(dict.fromkeys(
+                    self.settings["sources"] + [str(sources[0])]))
+                write_settings(self.settings)
+                self.restart_watching()
+        else:
+            sources = [Path(s) for s in self.settings["sources"]]
+            if not sources:
+                raise ValueError("Add a photo folder in Settings first.")
+        self.start_job("sort", "Sorting photos", lambda job: self._sort(job, sources))
+        return None
+
+    def do_download(self, body: dict) -> dict:
+        self.start_job("download", "Downloading the AI model", self._download)
+        return None
+
+    def do_settings(self, body: dict) -> dict:
+        s = dict(self.settings)
+        for key in ("move", "new_folders", "faces", "watch"):
+            if key in body:
+                s[key] = bool(body[key])
+        if "sources" in body:
+            lib = s["library"] or str(Path.home() / ".localsort-no-library")
+            sources, _ = check_folders(body["sources"], lib)
+            s["sources"] = [str(p) for p in sources]
+        self.settings = s
+        write_settings(s)
+        self.restart_watching()
+        return None
+
+    def do_library(self, body: dict) -> dict:
+        """Open another library folder (or create one)."""
+        path = body.get("path")
+        _, lib = check_folders(list(self.settings["sources"]), path)
+        self.settings["library"] = str(lib)
+        write_settings(self.settings)
+        self.open_library(lib)
+        return None
+
+    def do_faces(self, body: dict) -> dict:
+        from .faces import models_installed
+
+        if self.app is None:
+            raise ValueError("Choose your photos first.")
+        if not self.settings["faces"]:
+            self.settings["faces"] = True
+            write_settings(self.settings)
+
+        def work(job: Job):
+            if not models_installed():
+                self._download(job)
+            from .faces import FaceEngine, scan
+            from .organizer import Index
+
+            job.step, job.done, job.total = "Finding faces", 0, 0
+
+            def progress(n, total):
+                job.done, job.total = n, total
+
+            res = scan(Index(self.app.dest), FaceEngine(), progress)
+            job.step = "Done"
+            job.result = {"faces": res["faces"], "people": res.get("people", 0),
+                          "scanned": res["scanned"]}
+
+        self.start_job("faces", "Finding faces", work)
+        return None
+
+    def do_lock_setup(self, body: dict) -> dict:
+        from .vault import Vault
+
+        if self.app is None:
+            raise ValueError("Choose your photos first.")
+        pw = body.get("passphrase")
+        if not isinstance(pw, str) or not pw:
+            raise ValueError("Choose a passphrase.")
+        vault = Vault(self.app.dest)
+        if vault.exists():
+            raise ValueError("This library already has a locked folder.")
+        with self.app.lock:
+            recovery = vault.create(pw)
+            self.app.vault = Vault(self.app.dest)
+        return {"recovery_key": recovery}
+
+    def do_empty_trash(self, body: dict) -> dict:
+        from .organizer import empty_trash
+
+        if self.app is None:
+            raise ValueError("Choose your photos first.")
+        with self.app.lock:
+            n = empty_trash(self.app.dest)
+            self.app._changed()
+        return {"deleted": n}
+
+    def do_reveal(self, body: dict) -> dict:
+        """Show the library (or a photo's folder) in the file manager."""
+        if self.app is None:
+            raise ValueError("Choose your photos first.")
+        target = self.app.dest
+        image_id = body.get("image_id")
+        if isinstance(image_id, int) and not isinstance(image_id, bool):
+            path = self.app.image_path(image_id)
+            if path is not None:
+                target = Path(path).parent
+        self.native.reveal(target)
+        return {"ok": True}
+
+    def do_export(self, body: dict) -> dict:
+        """Save a ZIP where you choose (the window can't use browser downloads)."""
+        from . import export as exporter
+
+        if self.app is None:
+            raise ValueError("Choose your photos first.")
+        params = body.get("query") or {}
+        if not isinstance(params, dict) or not all(
+                isinstance(k, str) and isinstance(v, str) for k, v in params.items()):
+            raise ValueError("bad export request")
+        query = parse_qs(urlencode(params))
+        items, label, keep = self.app.export_items(query)
+        safe = re.sub(r"[^A-Za-z0-9 ._-]+", "", label).strip()[:60] or "photos"
+        target = self.native.save_file("Save ZIP", f"LocalSort - {safe}.zip")
+        if not target:
+            return {"saved": None}
+        target = Path(target)
+        if target.suffix.lower() != ".zip":
+            target = target.with_suffix(".zip")
+        if not keep:
+            left = set(exporter.preview(items, False)["left_out"])
+            items = [i for i in items if i["dest"] not in left]
+
+        def work(job: Job):
+            job.step, job.total = "Saving ZIP", len(items)
+            tmp = target.with_name(target.name + ".part")
+            with open(tmp, "wb") as f:
+                exporter.write_zip(items, self.app.dest, f, keep_location=keep)
+            tmp.replace(target)
+            job.done = len(items)
+            job.step = "Done"
+            job.result = {"saved": str(target), "photos": len(items)}
+
+        self.start_job("export", "Saving the ZIP", work)
+        return {"saved": str(target)}
+
+
+# --- starting the app ----------------------------------------------------------
+def run(model_dir: Path | None = None, window: bool = True, port: int = 0) -> int:
+    """Open LocalSort: in its own window if possible, else in the browser."""
+    privacy.enable_offline_mode()  # nothing in this process can reach the internet
+    from .review_server import AppProxy, start_server
+
+    use_window = False
+    if window:
+        try:
+            import webview  # noqa: F401
+
+            use_window = True
+        except Exception:
+            use_window = False
+    native = WindowNative() if use_window else Native()
+    shell = Shell(native, model_dir)
+    server, url = start_server(AppProxy(shell), port, control=shell)
+    threading.Thread(target=server.serve_forever, daemon=True, name="localsort-server").start()
+    try:
+        if use_window:
+            import webview
+
+            win = webview.create_window("LocalSort", url, width=1360, height=880,
+                                        min_size=(760, 560), background_color="#303132",
+                                        text_select=True)
+            native.window = win
+            try:
+                webview.start(private_mode=True)
+                return 0
+            except Exception as e:  # no usable window toolkit: fall back to the browser
+                print(f"Couldn't open the LocalSort window ({e}); using the browser instead.")
+                native.window = None
+        import webbrowser
+
+        print("LocalSort is open in your browser (only reachable from this computer):")
+        print(f"  {url}")
+        print("Keep this window open while you use LocalSort; close it to quit.")
+        webbrowser.open(url)
+        while True:
+            time.sleep(3600)
+    except KeyboardInterrupt:
+        return 0
+    finally:
+        shell.stop_watching()
+        server.shutdown()
+        server.server_close()
+
+
+def main() -> int:
+    """Entry point of the `localsort-app` launcher (no terminal)."""
+    return run()

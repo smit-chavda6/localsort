@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "localsort"
-version = "0.11.0"
+version = "0.13.0"
 description = "Private, offline image categorizer: sorts photos into smart folders on your own device."
 requires-python = ">=3.10"
 dependencies = [
@@ -20,10 +20,19 @@ dependencies = [
 
 [project.optional-dependencies]
 heic = ["pillow-heif>=0.16"]
+# The app window. Windows uses its built-in Edge WebView2; Linux uses Qt.
+desktop = [
+    "pywebview>=5; sys_platform != 'linux'",
+    "pywebview[qt]>=5; sys_platform == 'linux'",
+]
 test = ["pytest"]
 
 [project.scripts]
 localsort = "localsort.cli:main"
+
+[project.gui-scripts]
+# Opens the app window without a terminal (no console window on Windows).
+localsort-app = "localsort.desktop:main"
 
 [tool.setuptools]
 packages = ["localsort", "localsort.web"]

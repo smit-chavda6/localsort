@@ -1,0 +1,133 @@
+import { ApiError, api } from "./api";
+import { app } from "./state.svelte";
+import { folderLabel } from "./folders";
+
+/** The desktop app's side of things: folders, settings and long tasks.
+ *  In plain `localsort review` (no app) `state` stays null and nothing here shows. */
+
+export interface Job {
+  id: string;
+  kind: "sort" | "download" | "faces" | "export";
+  title: string;
+  state: "running" | "done" | "failed";
+  step: string;
+  done: number;
+  total: number;
+  unit: "photos" | "bytes";
+  detail: string;
+  result: {
+    sorted?: number; unsure?: number; duplicates?: number; errors?: number;
+    new_folders?: string[]; missing?: string[];
+    faces?: number; people?: number; scanned?: number;
+    saved?: string; photos?: number;
+  };
+  error: string | null;
+}
+
+export interface Settings {
+  sources: string[];
+  library: string | null;
+  move: boolean;
+  new_folders: boolean;
+  faces: boolean;
+  watch: boolean;
+}
+
+export interface ShellState {
+  app: true;
+  pickers: boolean;
+  model_ready: boolean;
+  faces_ready: boolean;
+  ocr_ready: boolean;
+  library: string | null;
+  settings: Settings;
+  watching: boolean;
+  watch_note: string;
+  job: Job | null;
+  defaults: { photos: string; library: string };
+}
+
+class Shell {
+  state = $state<ShellState | null>(null);
+  /** False until we know whether this is the desktop app. */
+  known = $state(false);
+  private seenJob: string | null = null;
+  private timer: ReturnType<typeof setTimeout> | undefined;
+
+  get on() { return this.state !== null; }
+  get job() { return this.state?.job ?? null; }
+  get busy() { return this.state?.job?.state === "running"; }
+
+  async load() {
+    try {
+      this.apply(await api<ShellState>("api/app/state"));
+    } catch (e) {
+      if (!(e instanceof ApiError && e.status === 404)) throw e;
+      this.state = null; // plain review screen
+    }
+    this.known = true;
+    if (this.state?.job) this.seenJob = this.state.job.state === "running" ? null : this.state.job.id;
+    this.schedule();
+  }
+
+  private schedule() {
+    clearTimeout(this.timer);
+    if (!this.state) return;
+    this.timer = setTimeout(() => this.poll(), this.busy ? 500 : 4000);
+  }
+
+  private async poll() {
+    try { this.apply(await api<ShellState>("api/app/state")); }
+    catch { /* LocalSort is closing */ }
+    this.schedule();
+  }
+
+  private apply(s: ShellState) {
+    const before = this.state?.job;
+    this.state = s;
+    const job = s.job;
+    if (job && job.state !== "running" && this.seenJob !== job.id) {
+      this.seenJob = job.id;
+      this.finished(job);
+    } else if (job?.state === "running" && before?.state === "running" && job.kind === "sort"
+               && job.done !== before.done && job.done % 40 === 0) {
+      void app.changed(); // let long sorts fill in as they go
+    }
+  }
+
+  /** A task just ended: refresh the library and say how it went. */
+  private finished(job: Job) {
+    void app.changed().catch(() => {});
+    if (job.state === "failed") { app.notify(job.error ?? "Something went wrong", { error: true }); return; }
+    const r = job.result;
+    if (job.kind === "sort") {
+      const parts = [r.sorted ? `Sorted ${r.sorted} photo${r.sorted === 1 ? "" : "s"}` : "No new photos"];
+      if (r.new_folders?.length) parts.push(`new folder${r.new_folders.length === 1 ? "" : "s"}: ${r.new_folders.map(folderLabel).join(", ")}`);
+      if (r.missing?.length) parts.push(`couldn't find ${r.missing.join(", ")}`);
+      app.notify(parts.join("; "));
+    } else if (job.kind === "faces") {
+      app.notify(`Checked ${r.scanned ?? 0} photos for faces`);
+    } else if (job.kind === "export" && r.saved) {
+      app.notify(`Saved ${r.photos} photos to ${r.saved}`);
+    } else if (job.kind === "download") {
+      app.notify("The AI model is ready");
+    }
+  }
+
+  /** Run an app action; returns its answer (the new state for most). */
+  async post<T = ShellState>(what: string, body: object = {}): Promise<T> {
+    const r = await api<T>(`api/app/${what}`, body);
+    if (r && typeof r === "object" && "app" in r) this.apply(r as unknown as ShellState);
+    this.schedule();
+    return r;
+  }
+
+  /** Ask for a folder with the computer's own picker; null if cancelled or unavailable. */
+  async pickFolder(start?: string): Promise<string | null> {
+    if (!this.state?.pickers) return null;
+    const r = await api<{ path: string | null }>("api/app/pick", { start });
+    return r.path;
+  }
+}
+
+export const shell = new Shell();

@@ -23,10 +23,34 @@ from pathlib import Path
 from . import privacy
 
 
+def _cmd_app(args) -> int:
+    from .desktop import run
+
+    return run(args.model_dir, window=not args.browser, port=args.port)
+
+
 def _cmd_setup(args) -> int:
     from .setup_model import download_model
 
-    print("This downloads the AI model files (~190 MB) once. No images or personal data are sent.")
+    if getattr(args, "progress", False):
+        # For the desktop app: one JSON line per update, nothing else on stdout.
+        import json
+
+        last = {"t": 0.0}
+
+        def progress(name, number, count, done, total):
+            import time
+
+            now = time.monotonic()
+            if done == total or now - last["t"] > 0.2:
+                last["t"] = now
+                print(json.dumps({"file": name, "number": number, "count": count,
+                                  "done": done, "total": total}), flush=True)
+
+        download_model(args.model_dir, log=lambda _m: None, progress=progress)
+        print(json.dumps({"finished": True}), flush=True)
+        return 0
+    print("This downloads the AI model files (~200 MB) once. No images or personal data are sent.")
     download_model(args.model_dir)
     return 0
 
@@ -775,12 +799,19 @@ def main(argv=None) -> int:
     p.add_argument("--model-dir", type=Path, default=None, help="where model files live")
     sub = p.add_subparsers(dest="cmd", required=True)
 
+    ap = sub.add_parser("app", help="open LocalSort in its own window (no terminal needed)")
+    ap.add_argument("--browser", action="store_true", help="use the browser instead of a window")
+    ap.add_argument("--port", type=int, default=0, help=argparse.SUPPRESS)
+    ap.set_defaults(fn=_cmd_app)
+
     st = sub.add_parser("start", help="the easy way: sort new photos, then open the review screen")
     st.add_argument("--reset", action="store_true", help="choose your folders again")
     st.add_argument("--no-browser", action="store_true", help="just print the link")
     st.set_defaults(fn=_cmd_start)
 
-    sub.add_parser("setup", help="download the AI model once").set_defaults(fn=_cmd_setup)
+    su = sub.add_parser("setup", help="download the AI model once")
+    su.add_argument("--progress", action="store_true", help=argparse.SUPPRESS)
+    su.set_defaults(fn=_cmd_setup)
     sub.add_parser("privacy-check", help="prove the network is blocked").set_defaults(
         fn=_cmd_privacy_check
     )

@@ -44,9 +44,13 @@ if [ ! -x "$APP/bin/python" ]; then
 fi
 say "Installing LocalSort and its parts (this can take a few minutes)…"
 "$APP/bin/python" -m pip install --quiet --upgrade pip
-"$APP/bin/python" -m pip install --quiet "$ROOT[heic]" || fail "installing the Python packages failed (see the messages above)."
+# [desktop]: LocalSort's own window. If it can't be installed on this computer,
+# LocalSort opens in the web browser instead (still only on this computer).
+"$APP/bin/python" -m pip install --quiet "$ROOT[heic,desktop]" \
+  || "$APP/bin/python" -m pip install --quiet "$ROOT[heic]" \
+  || fail "installing the Python packages failed (see the messages above)."
 
-# 3. The AI models (~190 MB, once).
+# 3. The AI models (~200 MB, once).
 "$APP/bin/localsort" setup || fail "downloading the AI models failed. Check your internet connection and run this again."
 
 # 4. Shortcuts.
@@ -57,7 +61,7 @@ case "$(uname -s)" in
     DESK="$HOME/Desktop"
     mkdir -p "$DESK"
     LAUNCH="$DESK/LocalSort.command"
-    printf '#!/bin/sh\nexec "%s" start\n' "$APP/bin/localsort" > "$LAUNCH"
+    printf '#!/bin/sh\nexec "%s"\n' "$APP/bin/localsort-app" > "$LAUNCH"
     chmod +x "$LAUNCH"
     say ""
     say "Done! Double-click 'LocalSort' on your Desktop to start."
@@ -72,8 +76,8 @@ case "$(uname -s)" in
 Type=Application
 Name=LocalSort
 Comment=Private, offline photo sorter
-Exec="$APP/bin/localsort" start
-Terminal=true
+Exec="$APP/bin/localsort-app"
+Terminal=false
 Categories=Graphics;Photography;
 DESKTOP
     chmod +x "$ENTRY"
@@ -87,5 +91,5 @@ DESKTOP
     say "Done! Open 'LocalSort' from your applications menu or Desktop."
     ;;
 esac
-say "From a terminal you can also run: localsort start"
+say "From a terminal you can also run: localsort app   (or: localsort start)"
 say "(If 'localsort' isn't found, open a new terminal, or use: $APP/bin/localsort)"

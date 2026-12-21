@@ -94,3 +94,10 @@ select.select { background: var(--raised); padding: 0 var(--s2); }
 @media (prefers-reduced-motion: reduce) {
   *, *::before, *::after { animation-duration: 0.01ms !important; transition-duration: 0.01ms !important; }
 }
+
+/* Forms shared by setup, settings and dialogs. */
+.check { display: flex; gap: var(--s2); align-items: flex-start; margin: var(--s3) 0 var(--s2); }
+.check input { flex: none; width: 18px; height: 18px; margin: 2px 0 0; accent-color: var(--amber); }
+.field { display: flex; flex-direction: column; gap: var(--s1); margin-top: var(--s3); color: var(--dim); }
+.field input { color: var(--paper); height: 40px; }
+.error { color: var(--red-text); }
