@@ -5,13 +5,22 @@ and sorts them into folders like this:
 
 ```
 Sorted/
-├── People/2024/...
-├── Food/2023/...
-├── Documents/2024/receipt.jpg
-├── Screenshots/2024/...
-├── Nature/  Pets/  Travel/
+├── People/
+│   ├── Selfies/2024/...
+│   └── Groups/2023/...
+├── Travel/
+│   ├── Beaches/2024/...
+│   └── Amusement parks/2024/...   <- made by LocalSort for photos that fit no folder
+├── Food/  Documents/  Screenshots/  Nature/  Pets/  Animals/  ...
+├── Musical instruments/2024/...   <- also made by LocalSort
 └── _Review/          <- images the model wasn't sure about, for you to check
 ```
+
+There are 13 main folders with about 60 subfolders. When a photo clearly fits
+none of them, LocalSort creates a fitting folder (from about 60 more everyday
+subjects, like Nature/Snow, Shoes or Schools), files it there, and remembers the
+folder: later photos of the same kind go straight in. In the review screen, new
+folders carry a small **new** mark.
 
 ## Your data stays on your device
 
@@ -21,14 +30,14 @@ Sorted/
 | Nothing can leak by accident | While sorting, a **privacy guard** blocks every network connection and DNS lookup from the app, including to `localhost` (where a proxy could relay data out). Proxy settings are ignored. A bug or a third-party library can't phone home. |
 | You can check it yourself | `localsort privacy-check` tries to reach the internet with the guard on and shows that every attempt is blocked. |
 | No tracking | No analytics, telemetry or crash reporting. ML-library telemetry is switched off too. |
-| Results stay with your photos | Tags, confidence scores and your review choices live in a SQLite file inside your destination folder (`Sorted/.localsort/index.sqlite`). It also stores each photo's AI fingerprint (512 numbers used for learning), which can't be turned back into the photo. |
+| Results stay with your photos | Tags, confidence scores and your review choices live in a SQLite file inside your destination folder (`Sorted/.localsort/index.sqlite`). It also stores each photo's AI fingerprint (768 numbers used for learning and search) and a tiny 16×16 colour summary used to spot duplicates. Neither can be turned back into the photo. |
 | Text read from photos stays local | OCR runs on your computer with its built-in models; the text is kept only in the local index. |
 | The review screen is private too | It runs on `127.0.0.1` behind a secret link, loads nothing from the internet, and refuses requests from other websites. |
 | The model can't be swapped | Model files are pinned to an exact version and SHA-256 checksum; a changed file is refused. |
 
 The **only** time LocalSort uses the internet is `localsort setup`, which
-downloads the open-source AI models once from Hugging Face: CLIP for sorting
-and search (~150 MB), plus OpenCV's two face models (~40 MB, only used if you
+downloads the open-source AI models once from Hugging Face: SigLIP for sorting
+and search (~200 MB), plus OpenCV's two face models (~40 MB, only used if you
 turn on face grouping). It only downloads; it sends nothing about you or your
 images. After that you can
 unplug the internet for good.
@@ -497,9 +506,10 @@ are analysed automatically the first time (or run `localsort scan`).
 How it decides, all on your computer:
 
 - **Exact copies:** identical file content (SHA-256).
-- **Similar shots:** the AI fingerprints are at least 0.86 alike. In testing,
-  burst shots, edits, re-saves and a shaky copy scored 0.91 to 0.98, and
-  unrelated photos at most 0.62. Change it with `--threshold`.
+- **Similar shots:** the AI fingerprints are at least 0.75 alike *and* the
+  photos' colours and layout match closely. In testing this caught 94% of 270
+  edited copies (crops, resizes, brightness, filters, re-saves) and paired none
+  of 23,220 pairs of different photos. Change the first bar with `--threshold`.
 - **Blurry:** how much fine detail the sharpest parts of the photo have, so a
   sharp subject on a soft background isn't flagged.
 
@@ -515,14 +525,38 @@ No training needed: describe each folder in plain words. See
 }
 ```
 
+Use `"Main/Sub"` names for subfolders, for example `"Travel/Road trips"`.
 A category scores as its best-matching description, so add a few specific ones.
+
+You can also make a folder in the review screen (**Move to… → New folder…**,
+`Travel/Road trips` for a subfolder). LocalSort remembers it for that library
+and files photos like it there in later sorts.
+
+**New folders:** to keep only the built-in folders, sort with
+`--no-new-folders`.
 
 ## How it works
 
-1. The CLIP model turns each image and each category description into a vector.
-2. The image goes to the category whose description is closest.
-3. The date comes from the photo's EXIF data, or else the file date.
-4. The file is copied (or moved) to `Category/Year/` and recorded in the local index.
+1. The SigLIP model turns each image, and each folder's descriptions, into a
+   fingerprint of 768 numbers.
+2. Each folder scores by its closest description. The main folder's score is
+   the total of its subfolders, so "Travel" can be clear even when it's unsure
+   between Beaches and Landmarks. Below 50% sure, the photo goes to `_Review`.
+3. Photos with lots of text are checked with OCR, so a receipt photographed on
+   a table lands in Documents, and a close-up face doesn't.
+4. If a photo fits one of LocalSort's extra subjects clearly better (by 0.015)
+   than every folder it has, that folder is created. Moving to a different
+   main folder only happens when the sorter was under 60% sure, and nothing is
+   ever moved out of Documents or Screenshots this way.
+5. Your past corrections win over all of this.
+6. The date comes from the photo's EXIF data, or else the file date; the file
+   is copied (or moved) to `Main/Sub/Year/` and recorded in the local index.
+
+**How well it sorts,** measured on 216 everyday photos with known answers:
+96% of filed photos land in the right main folder and 85% in the right
+subfolder; 6% go to `_Review`. Of 69 photos that fit none of the folders, 38
+got a new folder (33 of those the right subject), while photos that did fit
+were almost never moved (1 of 216).
 
 ## Tests
 

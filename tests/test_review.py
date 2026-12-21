@@ -201,3 +201,14 @@ def test_api_lists_unsure_first_and_serves_thumbnails(server):
     status, _, data = req(port, "POST", f"/{token}/api/images/{items[0]['id']}",
                           {"category": "../x"}, {"X-LocalSort": "1"})
     assert status == 400
+
+
+def test_folder_you_make_is_kept_for_later_sorts(sorted_dest):
+    by_name, idx = ids(sorted_dest)
+    app = ReviewApp(sorted_dest, ["People", "Food", "Nature", "Travel"])
+    app.review(by_name["pizza.jpg"], "Food/Pizza nights")
+    assert (sorted_dest / "Food" / "Pizza nights" / "2023" / "pizza.jpg").is_file()
+    assert Index(sorted_dest).folders() == {"Food/Pizza nights": ["pizza nights"]}
+    assert Index(sorted_dest).new_folders() == []  # yours, not LocalSort's
+    summary = app.summary()
+    assert "Food/Pizza nights" in summary["categories"] and summary["new_folders"] == []

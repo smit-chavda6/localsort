@@ -1,15 +1,29 @@
 <script lang="ts">
   import { app } from "../lib/state.svelte";
   import type { View } from "../lib/types";
+  import { groupFolders, mainOf } from "../lib/folders";
 
   const s = $derived(app.summary);
   const reviewed = $derived(s && s.total ? (s.total - s.unreviewed) / s.total : 0);
-  const folders = $derived.by(() => {
+  const groups = $derived.by(() => {
     if (!s) return [];
-    return Object.entries(s.counts)
-      .filter(([name]) => name !== s.review_folder)
-      .sort(([a], [b]) => a.localeCompare(b));
+    return groupFolders(Object.entries(s.counts).filter(([name]) => name !== s.review_folder))
+      .map((g) => ({ ...g, total: (g.own?.total ?? 0) + g.subs.reduce((n, x) => n + x.item.total, 0) }));
   });
+  const fresh = $derived(new Set(s?.new_folders ?? []));
+  /** Main folders whose subfolders are showing. */
+  let open = $state<Record<string, boolean>>({});
+  // Opening a folder (from anywhere) shows its main folder's subfolders.
+  $effect(() => {
+    const v = app.view;
+    if (v.kind === "folder") open[mainOf(v.name)] = true;
+  });
+  function toggle(main: string) {
+    const v = app.view;
+    const here = v.kind === "folder" && v.name === main;
+    if (here) open[main] = !open[main];
+    else { open[main] = true; app.go({ kind: "folder", name: main }); }
+  }
   const unsure = $derived(s?.counts[s.review_folder]);
 
   function is(kind: View["kind"], name?: string) {
@@ -38,8 +52,31 @@
   {#if unsure && unsure.total}
     {@render item("Unsure", unsure.total, { kind: "folder", name: s!.review_folder }, is("folder", s!.review_folder))}
   {/if}
-  {#each folders as [name, c] (name)}
-    {@render item(name, c.total, { kind: "folder", name }, is("folder", name))}
+  {#each groups as g (g.main)}
+    {#if g.subs.length}
+      <button class="nav main" aria-current={is("folder", g.main) ? "page" : undefined}
+              aria-expanded={!!open[g.main]} onclick={() => toggle(g.main)}>
+        <span><svg class="chev" viewBox="0 0 10 10" aria-hidden="true"><path d="M3 2 L7 5 L3 8" /></svg>{g.main}</span>
+        <span class="n">{g.total || ""}</span>
+      </button>
+      {#if open[g.main]}
+        <div class="subs">
+          {#each g.subs as x (x.name)}
+            <button class="nav" aria-current={is("folder", x.name) ? "page" : undefined}
+                    onclick={() => app.go({ kind: "folder", name: x.name })}>
+              <span>{x.sub}{#if fresh.has(x.name)} <em class="new" title="LocalSort made this folder for photos that fit no other">new</em>{/if}</span>
+              <span class="n">{x.item.total || ""}</span>
+            </button>
+          {/each}
+        </div>
+      {/if}
+    {:else}
+      <button class="nav flat" aria-current={is("folder", g.main) ? "page" : undefined}
+              onclick={() => app.go({ kind: "folder", name: g.main })}>
+        <span>{g.main}{#if fresh.has(g.main)} <em class="new" title="LocalSort made this folder for photos that fit no other">new</em>{/if}</span>
+        <span class="n">{g.total || ""}</span>
+      </button>
+    {/if}
   {/each}
 
   <p class="label">Tidy up</p>
@@ -61,13 +98,22 @@
   }
   .nav:hover { background: var(--raised); }
   .nav[aria-current="page"] { background: var(--raised); box-shadow: inset 3px 0 0 var(--amber); }
-  .nav:first-child { font-weight: 650; }
+  .side > .nav:first-child { font-weight: 650; }
   .n { color: var(--dim); font-size: var(--t-sm); }
+  .chev { width: 10px; height: 10px; margin-right: 6px; fill: none; stroke: var(--dim); stroke-width: 1.5;
+    transition: transform 0.15s; vertical-align: -1px; }
+  .flat { padding-left: calc(var(--s2) + 16px); }
+  .main[aria-expanded="true"] .chev { transform: rotate(90deg); }
+  .subs { margin-left: 16px; border-left: 1px solid var(--line); padding-left: 2px; }
+  .subs .nav { padding-top: 4px; padding-bottom: 4px; font-size: var(--t-sm); }
+  .new { font-style: normal; font-size: 11px; color: var(--amber); margin-left: 4px; }
   .meter { height: 3px; margin: var(--s1) var(--s2) 0; background: var(--line); border-radius: 2px; overflow: hidden; }
   .meter span { display: block; height: 100%; background: var(--amber); transition: width 0.4s; }
   @media (max-width: 720px) {
     .side { display: flex; gap: 2px; overflow-x: auto; padding: var(--s2); border-right: 0; border-bottom: 1px solid var(--line); }
-    .label, .meter { display: none; }
+    .label, .meter, .chev { display: none; }
+    .flat { padding-left: var(--s2); }
+    .subs { display: contents; }
     .nav { width: auto; white-space: nowrap; gap: var(--s2); }
   }
 </style>

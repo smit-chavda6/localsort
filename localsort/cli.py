@@ -63,6 +63,7 @@ def _cmd_sort(args) -> int:
         ocr=not args.no_ocr,
         ocr_all=args.ocr_all,
         lock_sensitive=args.lock_sensitive,
+        new_folders=not args.no_new_folders,
     )
     from .ocr import available
 
@@ -105,6 +106,9 @@ def _cmd_sort(args) -> int:
     print("\nSummary" + (" (dry run, nothing changed)" if args.dry_run else f" (run {run.run_id})"))
     for cat, n in run.counts().items():
         print(f"  {cat:<14} {n}")
+    made = sorted({r.category for r in run.results if r.new_folder})
+    if made:
+        print("New folders for photos that fit no other: " + ", ".join(made))
     if not args.dry_run:
         print(f"Index saved locally in {dest.resolve() / '.localsort'}")
     return 0
@@ -131,7 +135,8 @@ def _cmd_watch(args) -> int:
         return 2
     opts = SortOptions(move=args.move, min_confidence=args.min_confidence,
                        by_month=args.by_month, ocr=not args.no_ocr, ocr_all=args.ocr_all,
-                       lock_sensitive=args.lock_sensitive)
+                       lock_sensitive=args.lock_sensitive,
+                       new_folders=not args.no_new_folders)
     if args.lock_sensitive:
         from .vault import Vault
 
@@ -793,6 +798,8 @@ def main(argv=None) -> int:
     s.add_argument("--no-ocr", action="store_true", help="don't read text from documents")
     s.add_argument("--ocr-all", action="store_true",
                    help="read text from every photo, not only documents and screenshots")
+    s.add_argument("--no-new-folders", action="store_true",
+                   help="don't create folders for photos that fit none (e.g. Nature/Snow)")
     s.add_argument("--lock-sensitive", action="store_true",
                    help="encrypt photos sorted into Documents into the locked folder")
     s.add_argument("--faces", action="store_true",
@@ -813,6 +820,8 @@ def main(argv=None) -> int:
     w.add_argument("--categories", help="JSON file with your own categories")
     w.add_argument("--no-ocr", action="store_true")
     w.add_argument("--ocr-all", action="store_true")
+    w.add_argument("--no-new-folders", action="store_true",
+                   help="don't create folders for photos that fit none (e.g. Nature/Snow)")
     w.add_argument("--lock-sensitive", action="store_true",
                    help="encrypt new photos in Documents into the locked folder (no passphrase needed)")
     w.add_argument("--faces", action="store_true",

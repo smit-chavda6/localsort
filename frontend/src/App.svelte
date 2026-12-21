@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { folderLabel } from "./lib/folders";
   import TopBar from "./components/TopBar.svelte";
   import Sidebar from "./components/Sidebar.svelte";
   import Toast from "./components/Toast.svelte";
@@ -40,7 +41,7 @@
                   exportParams={new URLSearchParams()} />
       {:else if v.kind === "folder"}
         {#key v.name}
-          <PhotoSet title={unsure ? "Unsure" : v.name} mode="library"
+          <PhotoSet title={unsure ? "Unsure" : folderLabel(v.name)} mode="library"
                     load={images(`view=category&category=${encodeURIComponent(v.name)}`)}
                     lede={unsure ? "LocalSort wasn't confident about these. Open one and pick its folder." : ""}
                     exportParams={unsure ? null : new URLSearchParams({ folder: v.name })} />

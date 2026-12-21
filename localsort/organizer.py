@@ -63,6 +63,7 @@ class SortResult:
     filed_by_text: bool = False  # moved to Documents/Screenshots because it's mostly text
     no_text: bool = False  # kept out of Documents/Screenshots because it has no text
     locked: bool = False  # encrypted into the locked folder right after sorting
+    new_folder: bool = False  # went into a folder LocalSort created for it
     still_unlocked: list = field(default_factory=list)  # other copies to deal with
 
 
@@ -77,6 +78,7 @@ class SortOptions:
     ocr: bool = True  # read text from Documents, Screenshots and unsure photos
     ocr_all: bool = False  # read text from every photo (slower)
     lock_sensitive: bool = False  # encrypt photos sorted into Documents straight away
+    new_folders: bool = True  # create a folder for photos that fit none (e.g. Nature/Snow)
 
 
 @dataclass
@@ -206,11 +208,34 @@ class Index:
             "CREATE TABLE IF NOT EXISTS watch_seen (path TEXT PRIMARY KEY, size INTEGER,"
             " mtime REAL, status TEXT)"
         )
+        # Folders this library has beyond the built-in list: ones LocalSort
+        # created for photos that fit nowhere, and ones you made. Later sorts
+        # use them too. descriptions: JSON list of words to match photos with.
+        self.db.execute(
+            "CREATE TABLE IF NOT EXISTS folders (name TEXT PRIMARY KEY, descriptions TEXT,"
+            " origin TEXT, created REAL)"
+        )
         # Pairs you said are NOT duplicates (smaller id first).
         self.db.execute(
             "CREATE TABLE IF NOT EXISTS not_duplicates (a INTEGER, b INTEGER, PRIMARY KEY (a, b))"
         )
         self.db.commit()
+
+    def folders(self) -> dict[str, list[str]]:
+        """This library's own folders: {name: descriptions}."""
+        rows = self.db.execute("SELECT name, descriptions FROM folders ORDER BY created")
+        return {name: json.loads(desc) for name, desc in rows}
+
+    def new_folders(self) -> list[str]:
+        """Folders LocalSort created by itself (shown with a "new" mark)."""
+        return [r[0] for r in self.db.execute("SELECT name FROM folders WHERE origin='new'")]
+
+    def add_folder(self, name: str, descriptions: list[str], origin: str) -> None:
+        """origin: 'new' (LocalSort created it) or 'yours' (you did)."""
+        self.db.execute(
+            "INSERT OR IGNORE INTO folders VALUES (?,?,?,?)",
+            (name, json.dumps(descriptions), origin, time.time()),
+        )
 
     def known_hash(self, sha: str) -> str | None:
         row = self.db.execute(
@@ -273,7 +298,10 @@ class Index:
                     max_confidence: float | None = None) -> list[dict]:
         q = f"SELECT {self.COLUMNS} FROM images WHERE {LIVE}"
         args: list = []
-        if category:
+        if category and "/" not in category:  # a main folder: with its subfolders
+            q += " AND (category=? OR substr(category, 1, ?)=?)"
+            args += [category, len(category) + 1, category + "/"]
+        elif category:
             q += " AND category=?"
             args.append(category)
         if unreviewed_only:
@@ -466,9 +494,18 @@ def sort_images(
     if index:
         index.add_run(run.run_id, src, opts.move)
     # Your past corrections in this destination (read-only during a dry run).
-    examples = None
+    examples, library_folders = None, {}
     if (dest / INDEX_DIR / "index.sqlite").is_file():
-        examples = (index or Index(dest)).examples()
+        existing_index = index or Index(dest)
+        examples, library_folders = existing_index.examples(), existing_index.folders()
+    from .discover import Discoverer, can_discover
+
+    discoverer = None
+    if can_discover(classifier):
+        # Folders this library already has beyond the built-in list.
+        classifier.add_folders(library_folders)
+        if opts.new_folders:
+            discoverer = Discoverer(classifier)
     from .ocr import (
         MAYBE_TEXT_SCORE, OCR_CATEGORIES, best_text_folder, best_without_text_categories,
         get_reader, has_little_text, looks_like_document, text_weight,
@@ -510,6 +547,14 @@ def sort_images(
         preds = apply_examples(classifier.classify(loaded), examples,
                                [q.get("pixsig") if q else None for q in qualities])
         for p, im, pred, quality in zip(ok_paths, loaded, preds, qualities):
+            new_folder = discoverer.suggest(pred) if discoverer else None
+            if new_folder:
+                if classifier.add_folders({new_folder: discoverer.descriptions(new_folder)}) and index:
+                    index.add_folder(new_folder, discoverer.descriptions(new_folder), "new")
+                pred = classifier.classify_embeddings(pred.embedding[None, :])[0]
+                pred.category = new_folder
+                pred.confidence = max(pred.main_scores.get(main_of(new_folder), 0.0),
+                                      opts.min_confidence)
             confidence = pred.confidence
             category = pred.category if confidence >= opts.min_confidence else REVIEW_FOLDER
             learned = getattr(pred, "learned", False)
@@ -544,7 +589,8 @@ def sort_images(
             folder = target_folder(dest, category, taken, opts.by_month)
             r = SortResult(p, folder / p.name, category, confidence, "planned",
                            learned=learned, filed_by_text=filed_by_text, no_text=no_text,
-                           text_chars=len(text or ""))
+                           text_chars=len(text or ""),
+                           new_folder=bool(new_folder) and category == new_folder)
             try:
                 if not opts.dry_run:
                     sha = file_sha256(p)
@@ -590,16 +636,25 @@ def sort_images(
 
 
 def safe_category_name(name: str) -> str:
-    """Validate a folder name typed by the user. Rejects anything path-like."""
-    name = name.strip()
-    bad = set('<>:"/\\|?*')
-    if not name or name.startswith(".") or name.endswith(".") or any(c in bad or ord(c) < 32 for c in name):
-        raise ValueError(
-            "Folder names can't be empty, start with a dot, or contain < > : \" / \\ | ? *"
-        )
-    if len(name) > 60:
-        raise ValueError("Folder names can be at most 60 characters.")
-    return name
+    """Validate a folder name typed by the user: "Name" or "Main/Sub".
+
+    Rejects anything else path-like (more levels, .., drive letters, ...)."""
+    parts = [part.strip() for part in name.strip().split("/")]
+    if len(parts) > 2:
+        raise ValueError("A folder can have one level of subfolder: Main/Sub.")
+    bad = set('<>:"\\|?*')
+    for part in parts:
+        if (not part or part.startswith(".") or part.endswith(".")
+                or any(c in bad or ord(c) < 32 for c in part)):
+            raise ValueError(
+                "Folder names can't be empty, start or end with a dot, or contain"
+                " < > : \" \\ | ? *"
+            )
+        if len(part) > 60:
+            raise ValueError("Folder names can be at most 60 characters.")
+    if parts[0].startswith("_"):
+        raise ValueError("Folder names starting with _ are kept for LocalSort itself.")
+    return "/".join(parts)
 
 
 def _remove_empty_parents(start: Path, dest: Path) -> None:

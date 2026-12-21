@@ -305,13 +305,16 @@ class ReviewApp:
             groups = self._duplicate_groups()
             blurry = len(self.index.blurry(self.blur_threshold))
             trashed = self.index.trashed()
-        names = sorted(set(self.categories) | set(counts) - {REVIEW_FOLDER})
+            own = self.index.folders()
+            new_folders = self.index.new_folders()
+        names = sorted((set(self.categories) | set(counts) | set(own)) - {REVIEW_FOLDER})
         todo = sum(c["unreviewed"] for c in counts.values())
         total = sum(c["total"] for c in counts.values())
         return {
             "dest": str(self.dest),
             "counts": counts,
             "categories": names,
+            "new_folders": sorted(new_folders),
             "review_folder": REVIEW_FOLDER,
             "total": total,
             "unreviewed": todo,
@@ -502,6 +505,11 @@ class ReviewApp:
                 except Exception:
                     pass  # learning is a bonus; never block a review on it
             updated = review_image(self.dest, self.index, image_id, category)
+            name = updated["category"]
+            if name not in self.categories and name not in self.index.folders():
+                # A folder you made: later sorts file matching photos there too.
+                self.index.add_folder(name, [name.split("/")[-1].lower()], "yours")
+                self.index.commit()
             self._read_text_if_needed(updated)
             updated = self.index.get(image_id)
             self._thumbs.pop(image_id, None)

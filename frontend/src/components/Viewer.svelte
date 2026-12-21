@@ -3,6 +3,7 @@
 </script>
 
 <script lang="ts">
+  import { folderLabel, groupFolders } from "../lib/folders";
   import Mark from "./Mark.svelte";
   import { app } from "../lib/state.svelte";
   import { bytes, pct, takenDate } from "../lib/api";
@@ -39,7 +40,7 @@
       .sort((a, b) => b.score - a.score || a.category.localeCompare(b.category));
   });
   const keyed = $derived(choices.slice(0, 9));
-  const others = $derived(choices.slice(9));
+  const others = $derived(groupFolders(choices.slice(9).map((c) => [c.category, c] as [string, typeof c])));
 
   // Show the small thumbnail at once, then swap in the full photo when it arrives.
   $effect(() => {
@@ -180,10 +181,10 @@
       </div>
 
       {#if photo.filed_by_text && !photo.reviewed}
-        <p class="note">Filed under {photo.category} because it's mostly text.</p>
+        <p class="note">Filed under {folderLabel(photo.category)} because it's mostly text.</p>
       {/if}
       {#if photo.no_text && !photo.reviewed}
-        <p class="note">Looked like a document, but there's no text in it, so it went to {photo.category}.</p>
+        <p class="note">Looked like a document, but there's no text in it, so it went to {folderLabel(photo.category)}.</p>
       {/if}
       {#if photo.learned}<p class="note">Filed like a similar photo you sorted before.</p>{/if}
       {#if photo.corrected_from && photo.reviewed}
@@ -204,7 +205,7 @@
                         disabled={busy}
                         aria-label="{c.category === photo.category ? 'Keep in' : 'Move to'} {c.category}, {pct(c.score)}">
                   <kbd>{i + 1}</kbd>
-                  <span class="label">{c.category}</span>
+                  <span class="label">{folderLabel(c.category)}</span>
                   <span class="track"><span class="fill" style:width={pct(c.score)}></span></span>
                   <span class="pct">{pct(c.score)}</span>
                 </button>
@@ -215,14 +216,21 @@
             <select class="select" aria-label="Move to another folder" disabled={busy}
                     onchange={(e) => { const v = e.currentTarget.value; e.currentTarget.value = ""; otherFolder(v); }}>
               <option value="">Another folder…</option>
-              {#each others as c}<option value={c.category}>{c.category}</option>{/each}
+              {#each others as g (g.main)}
+                <optgroup label={g.main}>
+                  {#if g.own}<option value={g.main}>{g.main}</option>{/if}
+                  {#each g.subs as c (c.name)}<option value={c.name}>{c.sub}</option>{/each}
+                </optgroup>
+              {/each}
               <option value="__new__">New folder…</option>
             </select>
           </div>
         </div>
         <div class="actions">
-          <button class="btn primary" onclick={() => fileTo(null)} disabled={busy || isUnsure}>
-            {#if isUnsure}Choose a folder above{:else}{photo.reviewed ? "Keep" : "Looks right"} in {photo.category} <kbd>Enter</kbd>{/if}
+          <button class="btn primary" onclick={() => fileTo(null)} disabled={busy || isUnsure}
+                  title={isUnsure ? undefined : `Keep in ${folderLabel(photo.category)}`}
+                  aria-label={isUnsure ? undefined : `${photo.reviewed ? "Keep" : "Looks right"}: keep in ${folderLabel(photo.category)}`}>
+            {#if isUnsure}Choose a folder above{:else}{photo.reviewed ? "Keep here" : "Looks right"} <kbd>Enter</kbd>{/if}
           </button>
           {#if photo.has_text}<button class="btn" onclick={() => (app.textPhoto = photo)}>Text <kbd>T</kbd></button>{/if}
           {#if app.summary?.locked.set_up}<button class="btn" onclick={toLock} disabled={busy}>Lock</button>{/if}
@@ -314,7 +322,7 @@
   .more .select { width: 100%; }
 
   .actions { display: flex; flex-wrap: wrap; gap: var(--s2); }
-  .actions .primary { flex: 1 1 100%; }
+  .actions .primary { flex: 1 1 100%; min-width: 0; white-space: normal; }
   .hint { margin: 0; color: var(--dim); font-size: var(--t-sm); }
   .hint .btn.link { font-size: inherit; }
   code { font: inherit; color: var(--paper); }

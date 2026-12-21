@@ -173,18 +173,32 @@ class Classifier:
         self.set_categories(categories, phrases)
 
     def set_categories(self, categories: dict[str, list[str]], phrases=None) -> None:
-        if phrases is None:
-            from .taxonomy import phrases
-        self.names = list(categories)
+        self.names, self.categories = [], {}
+        self.prompt_embeds = np.zeros((0, 0), dtype=np.float32)
+        self.owner = np.zeros(0, dtype=int)
+        self.add_folders(categories)
+
+    def add_folders(self, categories: dict[str, list[str]]) -> list[str]:
+        """Add folders (skipping ones it has); returns the names added."""
+        from .taxonomy import phrases
+
+        added = [n for n in categories if n not in self.categories and categories[n]]
         rows, owner = [], []
-        for ci, name in enumerate(self.names):
+        for name in added:
+            ci = len(self.names)
+            self.names.append(name)
+            self.categories[name] = list(categories[name])
             for desc in categories[name]:
                 e = self.model.embed_text(phrases(desc)).mean(axis=0)
                 rows.append(e / max(float(np.linalg.norm(e)), 1e-12))
                 owner.append(ci)
-        self.prompt_embeds = np.stack(rows)
-        self.owner = np.array(owner)
+        if rows:
+            new = np.stack(rows).astype(np.float32)
+            self.prompt_embeds = new if not self.prompt_embeds.size else np.vstack(
+                [self.prompt_embeds, new])
+            self.owner = np.concatenate([self.owner, np.array(owner, dtype=int)])
         self.mains = sorted({main_of(n) for n in self.names})
+        return added
 
     # Kept for code that only needs fingerprints.
     def embed_images(self, images):

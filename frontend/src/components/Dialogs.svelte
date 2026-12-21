@@ -122,9 +122,11 @@
   <form onsubmit={(e) => { e.preventDefault(); closeFolder(true); }}>
     <h2 id="folder-title">New folder</h2>
     <label class="field">Name
-      <input class="text" bind:value={folderName} maxlength="60" required autocomplete="off"
-             placeholder="Receipts, Garden, Grandma…" />
+      <input class="text" bind:value={folderName} maxlength="121" required autocomplete="off"
+             placeholder="Garden, or Travel/Road trips" aria-describedby="folder-hint" />
     </label>
+    <p class="muted small" id="folder-hint">For a subfolder, put a slash between: Travel/Road trips.
+      Later sorts file photos like this one here too.</p>
     <div class="row">
       <button type="button" class="btn quiet" onclick={() => closeFolder(false)}>Cancel</button>
       <button class="btn primary">Create and move</button>

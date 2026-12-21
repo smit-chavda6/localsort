@@ -36,6 +36,8 @@ export interface Summary {
   dest: string;
   counts: Record<string, { total: number; unreviewed: number }>;
   categories: string[];
+  /** Folders LocalSort created for photos that fit none of the others. */
+  new_folders: string[];
   review_folder: string;
   total: number;
   unreviewed: number;

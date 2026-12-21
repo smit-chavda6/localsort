@@ -123,8 +123,10 @@ def select(index, folders: list[str] | None = None, year: int | None = None,
     """Photos in the library matching every filter given. Locked photos never match."""
     items = index.list_images()
     if folders:
+        # A main folder ("Travel") includes its subfolders ("Travel/Beaches").
         wanted = {f.lower() for f in folders}
-        items = [i for i in items if i["category"].lower() in wanted]
+        items = [i for i in items if i["category"].lower() in wanted
+                 or i["category"].split("/")[0].lower() in wanted]
     if year:
         items = [i for i in items if (i["taken"] or "").startswith(f"{year:04d}")]
     if person_id is not None:
