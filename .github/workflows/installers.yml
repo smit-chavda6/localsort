@@ -82,6 +82,23 @@ jobs:
       - run: pyinstaller --noconfirm packaging/localsort.spec
       - name: Test the packaged app
         run: python packaging/check_package.py dist/LocalSort/localsort-cli.exe
+      - name: Open the window and take a screenshot
+        shell: pwsh
+        run: |
+          $app = Start-Process dist\LocalSort\LocalSort.exe -PassThru
+          Start-Sleep -Seconds 30
+          if ($app.HasExited) { throw "LocalSort.exe closed by itself (exit code $($app.ExitCode))" }
+          Add-Type -AssemblyName System.Windows.Forms, System.Drawing
+          $b = [System.Windows.Forms.Screen]::PrimaryScreen.Bounds
+          $bmp = New-Object System.Drawing.Bitmap $b.Width, $b.Height
+          [System.Drawing.Graphics]::FromImage($bmp).CopyFromScreen($b.Location, [System.Drawing.Point]::Empty, $b.Size)
+          New-Item -ItemType Directory -Force shots | Out-Null
+          $bmp.Save("$PWD\shots\windows-window.png")
+          Get-Process | Where-Object { $_.ProcessName -match "LocalSort|msedgewebview2" } |
+            Select-Object ProcessName, Id, MainWindowTitle | Format-Table | Out-String | Write-Host
+          Stop-Process -Id $app.Id -Force
+      - uses: actions/upload-artifact@v4
+        with: { name: windows-screenshot, path: shots/ }
       - name: Make the installer
         shell: pwsh
         run: |
