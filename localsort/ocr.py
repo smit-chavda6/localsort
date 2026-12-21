@@ -134,9 +134,11 @@ def snippet(text: str, words: list[str], context: int = 60) -> dict | None:
 # finds at least this much. A street sign or a T-shirt slogan stays well below.
 DOC_MIN_LINES = 4
 DOC_MIN_CHARS = 30
-# Read a photo during sorting when the AI gives a text category at least this
-# much weight, even if it guessed something else first (receipts of food!).
-MAYBE_TEXT_SCORE = 0.10
+# Read a photo during sorting when the AI gives Documents/Screenshots at least
+# this much weight, even if it guessed something else first (receipts of food!).
+# With SigLIP, real documents and screenshots got 0.50 or more on 216 labelled
+# photos and other photos at most 0.10; 0.05 reads a few extra, which is cheap.
+MAYBE_TEXT_SCORE = 0.05
 
 
 # The other way round: a real document or screenshot always has text. When the AI
@@ -151,15 +153,34 @@ def has_little_text(text: str | None) -> bool:
     return text is not None and len(normalize(text)) < NOT_TEXT_MAX_CHARS
 
 
+def _main(category: str) -> str:
+    return category.split("/", 1)[0]
+
+
+def text_weight(scores: dict[str, float]) -> float:
+    """How much the AI leans towards Documents or Screenshots (0-1)."""
+    return sum(s for c, s in scores.items() if _main(c) in OCR_CATEGORIES)
+
+
+def best_text_folder(scores: dict[str, float]) -> str | None:
+    """The best Documents/Screenshots folder (e.g. 'Documents/Receipts')."""
+    cands = {c: s for c, s in scores.items() if _main(c) in OCR_CATEGORIES}
+    return max(cands, key=cands.get) if cands else None
+
+
 def best_without_text_categories(scores: dict[str, float]) -> tuple[str, float] | None:
     """The AI's best guess once Documents/Screenshots are ruled out, with its
-    confidence among the remaining categories. None if nothing else is known."""
-    others = {c: s for c, s in scores.items() if c not in OCR_CATEGORIES}
+    confidence among the remaining main folders. None if nothing else is known."""
+    others = {c: s for c, s in scores.items() if _main(c) not in OCR_CATEGORIES}
     total = sum(others.values())
     if not others or total <= 0:
         return None
-    best = max(others, key=others.get)
-    return best, others[best] / total
+    mains: dict[str, float] = {}
+    for c, s in others.items():
+        mains[_main(c)] = mains.get(_main(c), 0.0) + s
+    main = max(mains, key=mains.get)
+    best = max((c for c in others if _main(c) == main), key=others.get)
+    return best, mains[main] / total
 
 
 def looks_like_document(text: str) -> bool:

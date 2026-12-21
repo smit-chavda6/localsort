@@ -1,9 +1,8 @@
 """Find exact copies and near-identical shots in a sorted library.
 
 - Exact copies: identical file content (same SHA-256).
-- Similar shots: AI fingerprints (CLIP embeddings) nearly the same. Measured
-  with this model: burst shots, re-saved, cropped or brightened copies, and a
-  shaky version of the same photo score ~0.91-0.98; unrelated photos ~0.4-0.62.
+- Similar shots: the AI fingerprint AND the pixel signature both agree (see
+  similarity.py for the rule and how it was measured).
 
 Everything is computed locally from the index; no image is re-read.
 """
@@ -15,9 +14,10 @@ from pathlib import Path
 import numpy as np
 
 from .organizer import Index
-from .quality import DEFAULT_BLUR_THRESHOLD
+from .quality import DEFAULT_BLUR_THRESHOLD, pixel_similarity
+from .similarity import CANDIDATE, MEANING, same_photo
 
-DEFAULT_SIMILARITY = 0.86
+DEFAULT_SIMILARITY = MEANING
 _CHUNK = 1024  # rows compared at a time, so memory stays small for big libraries
 
 
@@ -38,7 +38,7 @@ class _UnionFind:
             self.parent[max(ra, rb)] = min(ra, rb)
 
 
-def _pairs(index: Index, threshold: float) -> list[tuple[int, int, str]]:
+def _pairs(index: Index, threshold: float = MEANING) -> list[tuple[int, int, str]]:
     rows = index.live_with_embeddings()
     pairs: list[tuple[int, int, str]] = []
     by_sha: dict[str, list[int]] = {}
@@ -50,15 +50,20 @@ def _pairs(index: Index, threshold: float) -> list[tuple[int, int, str]]:
             pairs.append((ids[0], b, "exact"))
 
     with_emb = [(i, np.frombuffer(e, dtype=np.float32)) for i, e, _ in rows if e]
+    sigs = index.pixel_signatures()
+    # `threshold` moves the main meaning bar (e.g. from the command line); the
+    # pixel check always applies.
+    shift = threshold - MEANING
     if len(with_emb) > 1:
         ids = np.array([i for i, _ in with_emb])
         mat = np.stack([v for _, v in with_emb])
         mat /= np.linalg.norm(mat, axis=1, keepdims=True).clip(min=1e-12)
         for start in range(0, len(ids), _CHUNK):
             block = mat[start:start + _CHUNK] @ mat.T
-            for r, c in zip(*np.nonzero(block >= threshold)):
+            for r, c in zip(*np.nonzero(block >= CANDIDATE + max(0.0, shift))):
                 a, b = int(ids[start + r]), int(ids[c])
-                if a < b:
+                if a < b and same_photo(float(block[r, c]) - shift,
+                                        pixel_similarity(sigs.get(a), sigs.get(b))):
                     pairs.append((a, b, "similar"))
     return pairs
 

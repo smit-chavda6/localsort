@@ -1,61 +1,74 @@
 """Learn from your corrections, on-device.
 
-When you confirm or correct an image on the review screen, its fingerprint
-(a 512-number CLIP embedding, which cannot be turned back into the photo) is
-kept in the local index with the category you chose. When a new image looks
-very similar to one of those examples, it follows your choice instead of the
-model's guess. Nothing is uploaded; nothing is retrained in the cloud.
+When you confirm or correct a photo, its fingerprint and pixel signature are
+kept in the local index with the folder you chose. A new photo that is the same
+photo as one of those (an edited copy, a burst shot, a re-save; see
+similarity.py) goes where you put that one, instead of where the AI guessed.
+
+Folders you make yourself also learn from the photos you put in them: see
+Classifier.add_examples in model.py. Nothing is uploaded or retrained in the
+cloud.
 """
 
 from __future__ import annotations
 
 import numpy as np
 
-# Cosine similarity between two image fingerprints at or above which we trust
-# your example over the model. Measured with this model: cropped, brightened,
-# resized or mirrored copies of a photo score ~0.96-0.98; unrelated photos score
-# ~0.4-0.6. So only near-identical shots (bursts, edits, re-saves) follow your choice.
-DEFAULT_THRESHOLD = 0.88
+from .quality import pixel_similarity
+from .similarity import CANDIDATE, same_photo
 
 
 class ExampleBank:
-    def __init__(self, embeddings: np.ndarray, categories: list[str]):
+    def __init__(self, embeddings: np.ndarray, categories: list[str], pixsigs: list[bytes | None]):
         self.embeddings = embeddings.astype(np.float32)
         self.categories = categories
+        self.pixsigs = pixsigs
 
     @classmethod
     def from_rows(cls, rows) -> "ExampleBank | None":
-        """rows: iterable of (embedding_bytes, category)."""
-        vecs, cats = [], []
-        for blob, cat in rows:
+        """rows: iterable of (embedding_bytes, category, pixsig_bytes_or_None)."""
+        vecs, cats, sigs = [], [], []
+        for row in rows:
+            blob, cat = row[0], row[1]
+            sig = row[2] if len(row) > 2 else None
             if blob:
                 v = np.frombuffer(blob, dtype=np.float32)
                 vecs.append(v / max(float(np.linalg.norm(v)), 1e-12))
                 cats.append(cat)
+                sigs.append(sig)
         if not vecs:
             return None
-        return cls(np.stack(vecs), cats)
+        return cls(np.stack(vecs), cats, sigs)
 
     def __len__(self) -> int:
         return len(self.categories)
 
-    def nearest(self, emb: np.ndarray) -> tuple[str, float]:
+    def match(self, emb: np.ndarray, pixsig: bytes | None) -> tuple[str, float] | None:
+        """The folder of an example that is the same photo, with its similarity."""
+        if self.embeddings.shape[1] != emb.shape[0]:
+            return None  # fingerprints from a different model
         sims = self.embeddings @ (emb / max(float(np.linalg.norm(emb)), 1e-12))
-        i = int(sims.argmax())
-        return self.categories[i], float(sims[i])
+        best = None
+        for i in np.argsort(-sims):
+            if sims[i] < CANDIDATE:
+                break
+            if same_photo(float(sims[i]), pixel_similarity(pixsig, self.pixsigs[i])):
+                best = (self.categories[i], float(sims[i]))
+                break
+        return best
 
 
-def apply_examples(preds, bank: ExampleBank | None, threshold: float = DEFAULT_THRESHOLD):
-    """Override predictions that closely match one of your reviewed examples."""
+def apply_examples(preds, bank: ExampleBank | None, pixsigs: list[bytes | None] | None = None):
+    """Photos that are the same photo as one you sorted go where you put it."""
     if bank is None:
         return preds
-    for p in preds:
+    for i, p in enumerate(preds):
         if p.embedding is None:
             continue
-        cat, sim = bank.nearest(p.embedding)
-        if sim >= threshold:
-            same = p.category == cat
-            p.confidence = max(p.confidence, sim) if same else sim
+        hit = bank.match(p.embedding, pixsigs[i] if pixsigs else None)
+        if hit:
+            cat, sim = hit
+            p.confidence = max(p.confidence, sim) if p.category == cat else max(sim, 0.9)
             p.category = cat
             p.learned = True
     return preds

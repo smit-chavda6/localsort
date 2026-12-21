@@ -31,7 +31,10 @@ def library(tmp_path):
     src = tmp_path / "inbox"
     src.mkdir()
     detailed((250, 10, 10), 1).save(src / "red_a.png")
-    detailed((240, 20, 15), 2).resize((160, 120)).save(src / "red_b_small.png")  # similar, smaller
+    # A real near-copy: the same picture, smaller and a little brighter.
+    from PIL import ImageEnhance
+    ImageEnhance.Brightness(detailed((250, 10, 10), 1).resize((160, 120))).enhance(1.1).save(
+        src / "red_b_small.png")
     detailed((10, 10, 250), 3).save(src / "blue.png")
     detailed((10, 240, 10), 4).filter(ImageFilter.GaussianBlur(6)).save(src / "green_blurry.png")
     dest = tmp_path / "sorted"

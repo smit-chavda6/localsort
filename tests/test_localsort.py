@@ -123,9 +123,9 @@ def test_privacy_guard_blocks_all_network_including_localhost_proxy():
 
 def test_real_model_sorts_while_network_is_blocked(tmp_path):
     """End-to-end with the real model, if `localsort setup` has been run."""
-    from localsort.model import default_model_dir
+    from localsort.model import model_installed
 
-    if not (default_model_dir() / "manifest.json").exists():
+    if not model_installed():
         pytest.skip("model not downloaded")
     from localsort import cli
 

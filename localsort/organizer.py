@@ -22,6 +22,7 @@ from typing import Callable, Iterable, Protocol
 from PIL import Image
 
 from .categories import SENSITIVE_CATEGORIES
+from .model import main_of
 from .learning import ExampleBank, apply_examples, to_blob
 from .quality import analyze
 
@@ -33,6 +34,11 @@ try:  # Optional HEIC/HEIF support (iPhone photos)
     IMAGE_EXTS |= {".heic", ".heif"}
 except ImportError:
     pass
+
+def is_sensitive(category: str) -> bool:
+    """Documents and its subfolders (IDs, receipts, letters…) are sensitive."""
+    return category.split("/", 1)[0] in SENSITIVE_CATEGORIES
+
 
 REVIEW_FOLDER = "_Review"  # low-confidence images go here for a human to check
 TRASH_FOLDER = "_Trash"  # removed photos wait here until you empty the trash
@@ -64,7 +70,7 @@ class SortResult:
 class SortOptions:
     move: bool = False
     dry_run: bool = False
-    min_confidence: float = 0.35
+    min_confidence: float = 0.5  # calibrated: 96% of photos above it land in the right folder
     by_month: bool = False
     batch_size: int = 16
     recursive: bool = True
@@ -190,6 +196,8 @@ class Index:
             ("ocr_done", "INTEGER DEFAULT 0"),
             ("filed_by_text", "INTEGER DEFAULT 0"),
             ("no_text", "INTEGER DEFAULT 0"),  # v0.8.1: not a document after all
+            ("pixsig", "BLOB"),  # v0.12: 16x16 pixel signature, for duplicates
+            ("embed_model", "TEXT"),  # v0.12: which model made the fingerprint
         ):
             if col not in have:
                 self.db.execute(f"ALTER TABLE images ADD COLUMN {col} {decl}")
@@ -221,19 +229,22 @@ class Index:
 
     def add(self, run_id, r: SortResult, sha, scores, taken, embedding=None,
             quality: dict | None = None) -> int:
+        from .model import EMBED_MODEL
+
         q = quality or {}
         cur = self.db.execute(
             "INSERT OR REPLACE INTO images(run_id, source, dest, sha256, category, confidence,"
             " scores, taken, sensitive, action, created, embedding, learned,"
-            " sharpness, width, height, size, filed_by_text, no_text)"
-            " VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
+            " sharpness, width, height, size, filed_by_text, no_text, pixsig, embed_model)"
+            " VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
             (
                 run_id, str(r.source), str(r.dest), sha, r.category, r.confidence,
-                json.dumps(scores), taken.isoformat(), int(r.category in SENSITIVE_CATEGORIES),
+                json.dumps(scores), taken.isoformat(), int(is_sensitive(r.category)),
                 r.action, time.time(), to_blob(embedding), int(r.learned),
                 q.get("sharpness"), q.get("width"), q.get("height"),
                 r.dest.stat().st_size if r.dest and r.dest.exists() else None,
-                int(r.filed_by_text), int(r.no_text),
+                int(r.filed_by_text), int(r.no_text), q.get("pixsig"),
+                EMBED_MODEL if embedding is not None else None,
             ),
         )
         return cur.lastrowid
@@ -289,23 +300,35 @@ class Index:
         return out
 
     def set_embedding(self, image_id: int, embedding) -> None:
-        self.db.execute("UPDATE images SET embedding=? WHERE id=?", (to_blob(embedding), image_id))
+        from .model import EMBED_MODEL
+
+        self.db.execute("UPDATE images SET embedding=?, embed_model=? WHERE id=?",
+                        (to_blob(embedding), EMBED_MODEL, image_id))
         self.db.commit()
 
     def examples(self) -> ExampleBank | None:
         """Images you confirmed or corrected, used to sort similar ones the same way."""
+        from .model import EMBED_MODEL
+
         rows = self.db.execute(
-            "SELECT embedding, category FROM images WHERE reviewed=1 AND embedding IS NOT NULL"
-            f" AND category != ? AND {LIVE}",
-            (REVIEW_FOLDER,),
+            "SELECT embedding, category, pixsig FROM images WHERE reviewed=1"
+            f" AND embedding IS NOT NULL AND embed_model=? AND category != ? AND {LIVE}",
+            (EMBED_MODEL, REVIEW_FOLDER),
         ).fetchall()
         return ExampleBank.from_rows(rows)
 
     # --- duplicates, blur, trash -------------------------------------------
     def live_with_embeddings(self) -> list[tuple[int, bytes | None, str]]:
-        return self.db.execute(
-            f"SELECT id, embedding, sha256 FROM images WHERE {LIVE} ORDER BY id"
-        ).fetchall()
+        """(id, fingerprint or None, sha256) of photos in the library. Fingerprints
+        made by an older model are left out: they can't be compared."""
+        from .model import EMBED_MODEL
+
+        return [(i, e if m == EMBED_MODEL else None, sha) for i, e, sha, m in self.db.execute(
+            f"SELECT id, embedding, sha256, embed_model FROM images WHERE {LIVE} ORDER BY id")]
+
+    def pixel_signatures(self) -> dict[int, bytes]:
+        return {i: p for i, p in self.db.execute(
+            f"SELECT id, pixsig FROM images WHERE {LIVE} AND pixsig IS NOT NULL")}
 
     def not_duplicate_pairs(self) -> set[tuple[int, int]]:
         return {(a, b) for a, b in self.db.execute("SELECT a, b FROM not_duplicates")}
@@ -328,21 +351,20 @@ class Index:
         return [self._row(r) for r in self.db.execute(q)]
 
     def missing_quality(self, want_embeddings: bool = True) -> list[tuple[int, str, bool]]:
-        """Photos sorted before v0.3, or without a fingerprint: (id, path, needs_embedding)."""
-        cond = "sharpness IS NULL OR size IS NULL"
-        if want_embeddings:
-            cond += " OR embedding IS NULL"
-        return [
-            (i, d, not e)
-            for i, d, e in self.db.execute(
-                f"SELECT id, dest, embedding IS NOT NULL FROM images WHERE {LIVE} AND ({cond})"
-            )
-        ]
+        """Photos sorted by an older version: (id, path, needs a new fingerprint)."""
+        from .model import EMBED_MODEL
+
+        rows = self.db.execute(
+            "SELECT id, dest, embedding IS NOT NULL AND embed_model IS ?, sharpness IS NULL"
+            f" OR size IS NULL OR pixsig IS NULL FROM images WHERE {LIVE}", (EMBED_MODEL,))
+        return [(i, d, not fresh) for i, d, fresh, stale_quality in rows
+                if stale_quality or (want_embeddings and not fresh)]
 
     def set_quality(self, image_id: int, quality: dict, size: int | None) -> None:
         self.db.execute(
-            "UPDATE images SET sharpness=?, width=?, height=?, size=? WHERE id=?",
-            (quality["sharpness"], quality["width"], quality["height"], size, image_id),
+            "UPDATE images SET sharpness=?, width=?, height=?, size=?, pixsig=? WHERE id=?",
+            (quality["sharpness"], quality["width"], quality["height"], size,
+             quality.get("pixsig"), image_id),
         )
 
     # --- text (OCR) and search ---------------------------------------------
@@ -448,8 +470,8 @@ def sort_images(
     if (dest / INDEX_DIR / "index.sqlite").is_file():
         examples = (index or Index(dest)).examples()
     from .ocr import (
-        MAYBE_TEXT_SCORE, OCR_CATEGORIES, best_without_text_categories, get_reader,
-        has_little_text, looks_like_document,
+        MAYBE_TEXT_SCORE, OCR_CATEGORIES, best_text_folder, best_without_text_categories,
+        get_reader, has_little_text, looks_like_document, text_weight,
     )
 
     # None if OCR isn't installed: sorting still works. Also used in a dry run
@@ -479,18 +501,23 @@ def sort_images(
                     progress(r)
         if not loaded:
             continue
-        preds = apply_examples(classifier.classify(loaded), examples)
-        for p, im, pred in zip(ok_paths, loaded, preds):
+        qualities = []
+        for im in loaded:
+            try:
+                qualities.append(analyze(im))
+            except Exception:
+                qualities.append(None)
+        preds = apply_examples(classifier.classify(loaded), examples,
+                               [q.get("pixsig") if q else None for q in qualities])
+        for p, im, pred, quality in zip(ok_paths, loaded, preds, qualities):
             confidence = pred.confidence
             category = pred.category if confidence >= opts.min_confidence else REVIEW_FOLDER
             learned = getattr(pred, "learned", False)
             text, filed_by_text, no_text = None, False, False
-            text_cats = [c for c in OCR_CATEGORIES if c in pred.scores]
+            in_text_folder = main_of(category) in OCR_CATEGORIES
             if reader and (
-                opts.ocr_all
-                or category in OCR_CATEGORIES
-                or category == REVIEW_FOLDER
-                or any(pred.scores[c] >= MAYBE_TEXT_SCORE for c in text_cats)
+                opts.ocr_all or in_text_folder or category == REVIEW_FOLDER
+                or text_weight(pred.scores) >= MAYBE_TEXT_SCORE
             ):
                 try:
                     text = reader.read(im)
@@ -498,14 +525,15 @@ def sort_images(
                     text = None  # unreadable for OCR; `localsort ocr` can retry
                 # Mostly text, e.g. a receipt the AI saw as Food: file it as a document.
                 # Your own corrections (learned) always win.
-                if (text and text_cats and not learned and category not in OCR_CATEGORIES
+                text_folder = best_text_folder(pred.scores)
+                if (text and text_folder and not learned and not in_text_folder
                         and looks_like_document(text)):
-                    category = max(text_cats, key=lambda c: pred.scores[c])
-                    confidence = max(pred.scores[category], opts.min_confidence)
+                    category = text_folder
+                    confidence = max(text_weight(pred.scores), opts.min_confidence)
                     filed_by_text = True
                 # The reverse: the AI said Documents/Screenshots, but there's (almost)
                 # no text, so it isn't one. Close-up portraits fool it into "ID photo".
-                elif (pred.category in OCR_CATEGORIES and not learned
+                elif (main_of(pred.category) in OCR_CATEGORIES and not learned
                       and has_little_text(text)):
                     alt = best_without_text_categories(pred.scores)
                     if alt:
@@ -532,15 +560,11 @@ def sort_images(
                         else:
                             shutil.copy2(p, r.dest)
                             r.action = "copied"
-                        try:
-                            quality = analyze(im)
-                        except Exception:
-                            quality = None
                         new_id = index.add(run.run_id, r, sha, pred.scores, taken,
                                            getattr(pred, "embedding", None), quality)
                         if text is not None:
                             index.set_text(new_id, text)
-                        if vault and category in SENSITIVE_CATEGORIES:
+                        if vault and is_sensitive(category):
                             to_lock.append((r, new_id))
             except Exception as e:
                 r.action, r.error = "error", str(e)
@@ -603,7 +627,7 @@ def _move_to_category(dest: Path, item: dict, new_cat: str) -> Path:
     return new_path
 
 
-def recheck_text_categories(dest: Path, index: Index, min_confidence: float = 0.35,
+def recheck_text_categories(dest: Path, index: Index, min_confidence: float = 0.5,
                             dry_run: bool = False, reader=None) -> list[dict]:
     """Move photos out of Documents/Screenshots when they have (almost) no text.
 
@@ -640,7 +664,7 @@ def recheck_text_categories(dest: Path, index: Index, min_confidence: float = 0.
             index.db.execute(
                 "UPDATE images SET category=?, dest=?, confidence=?, no_text=1, sensitive=?"
                 " WHERE id=?",
-                (new_cat, str(new_path), alt[1], int(new_cat in SENSITIVE_CATEGORIES),
+                (new_cat, str(new_path), alt[1], int(is_sensitive(new_cat)),
                  item["id"]))
             change["path"] = str(new_path)
         changes.append(change)
@@ -670,7 +694,7 @@ def review_image(dest: Path, index: Index, image_id: int, category: str | None =
         "UPDATE images SET category=?, dest=?, reviewed=1, sensitive=?,"
         " corrected_from=CASE WHEN ?<>category THEN COALESCE(corrected_from, category)"
         " ELSE corrected_from END WHERE id=?",
-        (new_cat, str(new_path), int(new_cat in SENSITIVE_CATEGORIES), new_cat, image_id),
+        (new_cat, str(new_path), int(is_sensitive(new_cat)), new_cat, image_id),
     )
     index.commit()
     return index.get(image_id)
@@ -692,7 +716,7 @@ def undo_review(dest: Path, index: Index, image_id: int, category: str, reviewed
         "UPDATE images SET category=?, dest=?, reviewed=?, corrected_from=?, sensitive=?"
         " WHERE id=?",
         (category, str(new_path), int(reviewed), corrected_from,
-         int(category in SENSITIVE_CATEGORIES), image_id),
+         int(is_sensitive(category)), image_id),
     )
     index.commit()
     return index.get(image_id)
@@ -797,8 +821,6 @@ def lock_image(dest: Path, index: Index, image_id: int, vault) -> dict:
 
     Returns {"id", "still_unlocked": [paths of other unlocked copies or very
     similar shots you may also want to lock or delete]}."""
-    from .duplicates import DEFAULT_SIMILARITY
-
     dest = dest.resolve()
     item = index.get(image_id)
     if item is None:
@@ -823,13 +845,20 @@ def lock_image(dest: Path, index: Index, image_id: int, vault) -> dict:
     if emb_blob:
         import numpy as np
 
+        from .quality import pixel_similarity
+        from .similarity import same_photo
+
         v = np.frombuffer(emb_blob, dtype=np.float32)
         v = v / max(float(np.linalg.norm(v)), 1e-12)
+        sigs = index.pixel_signatures()
         for other_id, other_emb, _ in index.live_with_embeddings():
             if other_id == image_id or not other_emb:
                 continue
             o = np.frombuffer(other_emb, dtype=np.float32)
-            if float(v @ o) / max(float(np.linalg.norm(o)), 1e-12) >= DEFAULT_SIMILARITY:
+            if len(o) != len(v):
+                continue
+            meaning = float(v @ o) / max(float(np.linalg.norm(o)), 1e-12)
+            if same_photo(meaning, pixel_similarity(sigs.get(image_id), sigs.get(other_id))):
                 still.append(index.get(other_id)["dest"])
     if source and Path(source).is_file() and Path(source) != path and item["action"] == "copied":
         try:

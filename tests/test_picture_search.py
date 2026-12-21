@@ -8,7 +8,7 @@ from PIL import Image
 
 from localsort.model import Prediction, default_model_dir
 from localsort.organizer import Index, SortOptions, sort_images, trash_image
-from localsort.picture_search import STRONG, WEAK, PictureSearch
+from localsort.picture_search import RELATIVE, STRONG, WEAK, PictureSearch
 from localsort.review_server import ReviewApp, start_server
 
 from test_review import req
@@ -45,7 +45,7 @@ class VectorClassifier:
     VECTORS = {
         "p1.png": [1, 1, 0, 0],
         "p2.png": [1, 0, 1, 0],
-        "p3.png": [1, 0.44, 0, 0],  # a car with a cat in a corner: weak cat match
+        "p3.png": [1, 0.6, 0, 0],  # a car with a cat in a corner: weak cat match
         "p4.png": [1, 0, 0, 1],
         "receipt.png": [1, 0, 0, 0],  # mentions 'cat' only in its text
     }
@@ -81,7 +81,8 @@ def test_finds_photos_by_what_they_show(library):
     matches, maybe = ps.search(index, "cat")
     assert names(index, matches) == ["p1.png"]
     assert names(index, maybe) == ["p3.png"]  # weaker, shown separately
-    assert all(s >= STRONG for _, s in matches) and all(WEAK <= s < STRONG for _, s in maybe)
+    bar = max(STRONG, RELATIVE * matches[0][1])
+    assert all(s >= bar for _, s in matches) and all(WEAK <= s < bar for _, s in maybe)
     assert names(index, ps.search(index, "red car")[0])[0] == "p2.png"
     assert ps.search(index, "zebra") == ([], [])  # unrelated words: nothing
     assert ps.search(index, "   ") == ([], [])
@@ -123,7 +124,7 @@ def test_server_combines_text_and_picture_results_without_repeats(library):
         h = {"X-LocalSort": "1"}
         assert req(port, "POST", f"/{token}/api/images/{ids['p1.png']}/trash", {}, h)[0] == 200
         res = json.loads(req(port, "GET", f"/{token}/api/search?q=cat")[2])
-        assert res["pictures"] == []
+        assert "p1.png" not in [i["name"] for i in res["pictures"] + res["maybe"]]
     finally:
         srv.shutdown()
         srv.server_close()

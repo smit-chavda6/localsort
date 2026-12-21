@@ -206,8 +206,8 @@ class PortraitLooksLikeIDClassifier:
         self.top = top
 
     def classify(self, images):
-        scores = {self.top: 0.44, "People": 0.34, "Nature": 0.11, "Food": 0.11}
-        return [Prediction(self.top, 0.44, dict(scores)) for _ in images]
+        scores = {self.top: 0.55, "People": 0.30, "Nature": 0.08, "Food": 0.07}
+        return [Prediction(self.top, 0.55, dict(scores)) for _ in images]
 
 
 def portrait(path):
@@ -227,7 +227,7 @@ def test_text_free_photo_is_not_filed_as_a_document(tmp_path):
     dest = tmp_path / "sorted"
     run = sort_images(src, dest, PortraitLooksLikeIDClassifier(), SortOptions())
     got = {r.source.name: (r.category, r.no_text, round(r.confidence, 2)) for r in run.results}
-    assert got["portrait.png"] == ("People", True, round(0.34 / 0.56, 2))
+    assert got["portrait.png"] == ("People", True, round(0.30 / 0.45, 2))
     assert got["passport.png"][:2] == ("Documents", False)  # real document keeps its place
     row = next(r for r in Index(dest).list_images() if r["category"] == "People")
     assert row["no_text"] is True

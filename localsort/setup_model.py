@@ -45,6 +45,13 @@ def download_model(model_dir: Path | None = None, log=print) -> Path:
         json.dumps({"repo": MODEL_REPO, "revision": MODEL_REVISION, "sha256": hashes}, indent=2)
     )
     log(f"Model ready in {model_dir}")
+    # The model LocalSort used before v0.12 (CLIP B/32) is no longer needed.
+    import shutil as _shutil
+
+    old = model_dir.parent / "clip-vit-b32"
+    if old.is_dir() and old != model_dir:
+        _shutil.rmtree(old, ignore_errors=True)
+        log("Removed the previous, less accurate model.")
     # Face models (~40 MB). Downloading them doesn't scan anything: face grouping
     # only runs when you ask for it with `localsort faces`.
     from .faces import download_models

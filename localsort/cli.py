@@ -252,7 +252,7 @@ def _cmd_lock_setup(args) -> int:
 
 def _cmd_lock(args) -> int:
     privacy.enable_offline_mode()
-    from .categories import SENSITIVE_CATEGORIES
+    from .organizer import is_sensitive
     from .organizer import lock_image
     from .vault import Vault
 
@@ -266,7 +266,7 @@ def _cmd_lock(args) -> int:
         return 2
     targets: list[int] = []
     if args.sensitive:
-        targets += [r["id"] for r in index.list_images() if r["category"] in SENSITIVE_CATEGORIES]
+        targets += [r["id"] for r in index.list_images() if is_sensitive(r["category"])]
     for name in args.photos:
         p = Path(name)
         p = (p if p.is_absolute() else Path.cwd() / p).resolve()
@@ -785,8 +785,8 @@ def main(argv=None) -> int:
     s.add_argument("dest")
     s.add_argument("--move", action="store_true", help="move instead of copy (default: copy)")
     s.add_argument("--dry-run", action="store_true", help="show what would happen")
-    s.add_argument("--min-confidence", type=float, default=0.35,
-                   help="below this, images go to _Review (default 0.35)")
+    s.add_argument("--min-confidence", type=float, default=0.5,
+                   help="below this, photos go to Unsure for you to check (default 0.5)")
     s.add_argument("--by-month", action="store_true", help="Category/Year/Month folders")
     s.add_argument("--categories", help="JSON file with your own categories")
     s.add_argument("--no-recursive", action="store_true", help="don't look in subfolders")
@@ -808,7 +808,7 @@ def main(argv=None) -> int:
                    help="seconds between checks (default 10)")
     w.add_argument("--settle", type=float, default=5.0,
                    help="seconds a new file must stay unchanged before sorting (default 5)")
-    w.add_argument("--min-confidence", type=float, default=0.35)
+    w.add_argument("--min-confidence", type=float, default=0.5)
     w.add_argument("--by-month", action="store_true")
     w.add_argument("--categories", help="JSON file with your own categories")
     w.add_argument("--no-ocr", action="store_true")
@@ -864,7 +864,7 @@ def main(argv=None) -> int:
     rc = sub.add_parser("recheck", help="move photos with no text out of Documents/Screenshots")
     rc.add_argument("dest")
     rc.add_argument("--dry-run", action="store_true", help="show what would move")
-    rc.add_argument("--min-confidence", type=float, default=0.35)
+    rc.add_argument("--min-confidence", type=float, default=0.5)
     rc.set_defaults(fn=_cmd_recheck)
 
     fc = sub.add_parser("faces", help="group photos by person (opt-in, on this computer)")
@@ -880,8 +880,9 @@ def main(argv=None) -> int:
 
     d = sub.add_parser("duplicates", help="find exact copies and similar shots")
     d.add_argument("dest")
-    d.add_argument("--threshold", type=float, default=0.86,
-                   help="how alike 'similar shots' must be, 0-1 (default 0.86)")
+    d.add_argument("--threshold", type=float, default=0.75,
+                   help="how alike in meaning 'similar shots' must be, 0-1 (default 0.75; "
+                        "their pixels must match too)")
     d.add_argument("--trash-extras", action="store_true",
                    help="move every photo not marked 'keep' to the trash (recoverable)")
     d.set_defaults(fn=_cmd_duplicates)

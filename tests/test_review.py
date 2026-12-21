@@ -78,12 +78,21 @@ def test_undo_still_works_after_a_review_move(tmp_path):
 
 def test_sorter_learns_from_corrections(tmp_path):
     dest = tmp_path / "sorted"
-    make(tmp_path / "a" / "red1.png", (250, 10, 10))
+    import numpy as np
+    from PIL import ImageEnhance
+
+    rng = np.random.default_rng(3)
+    base = Image.fromarray(np.clip(np.array([250, 10, 10]) + rng.normal(0, 30, (60, 80, 3)), 0, 255)
+                           .astype(np.uint8))
+    (tmp_path / "a").mkdir()
+    base.save(tmp_path / "a" / "red1.png")
     sort_images(tmp_path / "a", dest, ColorEmbeddingClassifier(), SortOptions())
     by_name, idx = ids(dest)
     review_image(dest, idx, by_name["red1.png"], "Food")  # you correct People -> Food
 
-    make(tmp_path / "b" / "red2.png", (240, 20, 15))  # a very similar image
+    (tmp_path / "b").mkdir()
+    # The same photo, slightly brighter and smaller (an edited copy).
+    ImageEnhance.Brightness(base.resize((40, 30))).enhance(1.08).save(tmp_path / "b" / "red2.png")
     make(tmp_path / "b" / "blue.png", (10, 10, 250))  # a different one
     run = sort_images(tmp_path / "b", dest, ColorEmbeddingClassifier(), SortOptions())
     got = {r.source.name: (r.category, r.learned) for r in run.results}
