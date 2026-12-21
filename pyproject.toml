@@ -40,3 +40,6 @@ packages = ["localsort", "localsort.web"]
 [tool.setuptools.package-data]
 # Built from frontend/ by `npm run build`; committed so users don't need Node.js.
 "localsort.web" = ["*.html", "assets/*", "fonts/*"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]

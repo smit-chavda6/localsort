@@ -39,7 +39,8 @@ def fetch(url: str, target: Path, progress=None) -> None:
     tmp.replace(target)
 
 
-def download_model(model_dir: Path | None = None, log=print, progress=None) -> Path:
+def download_model(model_dir: Path | None = None, log=print, progress=None,
+                   faces_dir: Path | None = None) -> Path:
     """progress(file_name, file_number, file_count, done_bytes, total_bytes), if given."""
     from .faces import FACE_MODELS
 
@@ -76,7 +77,7 @@ def download_model(model_dir: Path | None = None, log=print, progress=None) -> P
     # only runs when you ask for it with `localsort faces`.
     from .faces import download_models
 
-    download_models(log=log, progress=progress and (
+    download_models(faces_dir, log=log, progress=progress and (
         lambda name, i, d, t: progress(name, len(MODEL_FILES) + i, count, d, t)))
     log("Face models ready (used only if you run `localsort faces`).")
     return model_dir

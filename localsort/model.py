@@ -47,8 +47,21 @@ PAD_ID = 1            # SigLIP pads with </s>
 LOGIT_SCALE = 80.0
 
 
+def bundled_models() -> Path | None:
+    """Models shipped inside the installed app (the Windows and Linux installers
+    include them, so LocalSort never needs to download anything)."""
+    import sys
+
+    base = getattr(sys, "_MEIPASS", None)
+    if getattr(sys, "frozen", False) and base and (Path(base) / "models").is_dir():
+        return Path(base) / "models"
+    return None
+
+
 def model_home() -> Path:
-    return Path(os.environ.get("LOCALSORT_HOME") or Path.home() / ".localsort") / "models"
+    if os.environ.get("LOCALSORT_HOME"):
+        return Path(os.environ["LOCALSORT_HOME"]) / "models"
+    return bundled_models() or Path.home() / ".localsort" / "models"
 
 
 def default_model_dir() -> Path:

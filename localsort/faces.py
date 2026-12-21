@@ -45,8 +45,9 @@ MERGE_GROUPS = 0.45  # two groups whose averages are this close are one person
 
 
 def face_model_dir() -> Path:
-    base = os.environ.get("LOCALSORT_HOME") or Path.home() / ".localsort"
-    return Path(base) / "models" / "faces"
+    from .model import model_home
+
+    return model_home() / "faces"
 
 
 def models_installed(model_dir: Path | None = None) -> bool:

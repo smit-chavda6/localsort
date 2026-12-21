@@ -1,0 +1,58 @@
+"""Check a packaged LocalSort works: run with the app's localsort-cli path.
+
+    python packaging/check_package.py dist/LocalSort/localsort-cli
+
+Makes a few pictures, sorts them with the packaged app (using its built-in
+models, with a fresh home folder so nothing can come from elsewhere), and
+checks they were filed and that the privacy guard blocks the network.
+"""
+
+import os
+import subprocess
+import sys
+import tempfile
+from pathlib import Path
+
+from PIL import Image, ImageDraw
+
+cli = Path(sys.argv[1]).resolve()
+work = Path(tempfile.mkdtemp())
+home = work / "home"
+photos = work / "photos"
+library = work / "library"
+for d in (home, photos):
+    d.mkdir()
+
+# A document-like picture with text, a sunset-ish gradient and a plain colour.
+doc = Image.new("RGB", (900, 1200), "white")
+draw = ImageDraw.Draw(doc)
+for i in range(18):
+    draw.text((60, 60 + i * 60), f"INVOICE line {i}: item {i * 7} quantity {i} total {i * 3}.99", fill="black")
+doc.save(photos / "receipt.png")
+sky = Image.new("RGB", (640, 480))
+for y in range(480):
+    ImageDraw.Draw(sky).line([(0, y), (640, y)], fill=(255, 140 + y // 8, 60 + y // 4))
+sky.save(photos / "sky.jpg")
+Image.new("RGB", (300, 300), (30, 120, 40)).save(photos / "green.jpg")
+
+env = dict(os.environ, HOME=str(home), USERPROFILE=str(home))
+env.pop("LOCALSORT_HOME", None)
+
+
+def run(*args):
+    r = subprocess.run([str(cli), *args], env=env, capture_output=True, text=True, timeout=900)
+    print(r.stdout[-3000:])
+    if r.returncode != 0:
+        print(r.stderr[-3000:])
+        raise SystemExit(f"FAILED: localsort {' '.join(args)} (exit {r.returncode})")
+    return r.stdout
+
+
+out = run("privacy-check")
+assert "All network access is blocked." in out, out
+run("sort", str(photos), str(library), "--faces")
+sorted_files = [p for p in library.rglob("*") if p.is_file() and ".localsort" not in p.parts]
+assert len(sorted_files) == 3, sorted_files
+assert any("Documents" in p.parts or "Screenshots" in p.parts for p in sorted_files), sorted_files
+assert not (home / ".localsort" / "models").exists(), "the packaged app tried to download models"
+print("Smoke test passed:", *[p.relative_to(library) for p in sorted_files], sep="\n  ")

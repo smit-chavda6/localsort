@@ -1,0 +1,129 @@
+# Builds the installers: LocalSort-Setup.exe (Windows) and
+# LocalSort-x86_64.AppImage (Linux). Both include the AI models, so the app
+# never needs the internet. Each is tested before upload.
+#
+# Runs when the packaging changes on main, from the Actions tab ("Run
+# workflow"), or for a tag like v0.13.0, which also publishes both files as a
+# GitHub Release.
+name: Installers
+
+on:
+  workflow_dispatch:
+  push:
+    tags: ["v*"]
+    branches: [main]
+    paths: ["packaging/**", ".github/workflows/installers.yml"]
+
+permissions:
+  contents: read
+
+jobs:
+  tests:
+    runs-on: ubuntu-22.04
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with: { python-version: "3.12" }
+      - run: pip install ".[heic,test]"
+      - run: python -m pytest -q
+
+  linux:
+    needs: tests
+    runs-on: ubuntu-22.04  # older system libraries: the AppImage runs on more Linux versions
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with: { python-version: "3.12" }
+      - name: Install LocalSort and the packager
+        run: |
+          pip install ".[heic,desktop]" pyinstaller
+          # Same OpenCV without its own copy of Qt (saves ~200 MB).
+          pip uninstall -y opencv-python
+          pip install opencv-python-headless
+      - name: Icon and models
+        run: |
+          python packaging/make_icon.py
+          python packaging/fetch_models.py
+      - run: pyinstaller --noconfirm packaging/localsort.spec
+      - name: Test the packaged app
+        run: python packaging/check_package.py dist/LocalSort/localsort-cli
+      - name: Make the AppImage
+        run: sh packaging/linux/build_appimage.sh dist
+      - name: Test the AppImage
+        env: { APPIMAGE_EXTRACT_AND_RUN: "1" }
+        run: |
+          ./dist/LocalSort-x86_64.AppImage privacy-check
+          sha256sum dist/LocalSort-x86_64.AppImage | tee dist/LocalSort-x86_64.AppImage.sha256
+      - uses: actions/upload-artifact@v4
+        with:
+          name: LocalSort-Linux
+          path: |
+            dist/LocalSort-x86_64.AppImage
+            dist/LocalSort-x86_64.AppImage.sha256
+          compression-level: 0
+
+  windows:
+    needs: tests
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with: { python-version: "3.12" }
+      - name: Install LocalSort and the packager
+        shell: bash
+        run: |
+          pip install ".[heic,desktop]" pyinstaller
+          pip uninstall -y opencv-python
+          pip install opencv-python-headless
+      - name: Icon and models
+        run: |
+          python packaging/make_icon.py
+          python packaging/fetch_models.py
+      - run: pyinstaller --noconfirm packaging/localsort.spec
+      - name: Test the packaged app
+        run: python packaging/check_package.py dist/LocalSort/localsort-cli.exe
+      - name: Make the installer
+        shell: pwsh
+        run: |
+          $version = python -c "import tomllib; print(tomllib.load(open('pyproject.toml','rb'))['project']['version'])"
+          $iscc = "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe"
+          if (-not (Test-Path $iscc)) { choco install innosetup -y --no-progress | Out-Null }
+          & $iscc /Qp "/DAppVersion=$version" packaging\windows\LocalSort.iss
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          (Get-FileHash dist\LocalSort-Setup.exe -Algorithm SHA256).Hash.ToLower() + "  LocalSort-Setup.exe" |
+            Tee-Object dist\LocalSort-Setup.exe.sha256
+      - name: Test the installer (silent install, run, uninstall)
+        shell: pwsh
+        run: |
+          Start-Process dist\LocalSort-Setup.exe -ArgumentList "/VERYSILENT","/SUPPRESSMSGBOXES","/NORESTART","/CURRENTUSER" -Wait
+          $app = "$env:LOCALAPPDATA\Programs\LocalSort"
+          if (-not (Test-Path "$app\LocalSort.exe")) { throw "LocalSort.exe was not installed" }
+          & "$app\localsort-cli.exe" privacy-check
+          if ($LASTEXITCODE -ne 0) { throw "privacy check failed" }
+          Start-Process "$app\unins000.exe" -ArgumentList "/VERYSILENT","/SUPPRESSMSGBOXES" -Wait
+      - uses: actions/upload-artifact@v4
+        with:
+          name: LocalSort-Windows
+          path: |
+            dist/LocalSort-Setup.exe
+            dist/LocalSort-Setup.exe.sha256
+          compression-level: 0
+
+  release:
+    if: startsWith(github.ref, 'refs/tags/v')
+    needs: [linux, windows]
+    runs-on: ubuntu-22.04
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with: { path: out, merge-multiple: true }
+      - uses: softprops/action-gh-release@v2
+        with:
+          files: out/*
+          body: |
+            **Windows:** download `LocalSort-Setup.exe`, open it, and follow the steps.
+            **Linux:** download `LocalSort-x86_64.AppImage`, make it executable
+            (right-click → Properties → Allow executing, or `chmod +x`), and double-click it.
+
+            Both include the AI models: LocalSort never connects to the internet.

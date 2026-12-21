@@ -42,7 +42,24 @@ turn on face grouping). It only downloads; it sends nothing about you or your
 images. After that you can
 unplug the internet for good.
 
-## Install (the easy way)
+## Download (Windows and Linux)
+
+No Python, no terminal. Get the latest from the repository's **Releases**
+page (or, for a test build, the **Actions → Installers** run's artifacts):
+
+- **Windows 10/11:** `LocalSort-Setup.exe`. Open it and click through; it
+  installs for your user only (no admin rights) with Start menu and Desktop
+  shortcuts. Uninstall from Settings → Apps.
+- **Linux:** `LocalSort-x86_64.AppImage`. Make it executable (right-click →
+  Properties → Allow executing as a program, or `chmod +x`) and double-click.
+
+Both include the AI models, so LocalSort **never connects to the internet**,
+not even once. Each download has a `.sha256` file to check it.
+
+Building them yourself: see `.github/workflows/installers.yml` (PyInstaller,
+Inno Setup on Windows, appimagetool on Linux).
+
+## Install with Python
 
 1. **Get LocalSort:** on the GitHub page, click **Code → Download ZIP**, then
    unzip it (for example into Downloads).

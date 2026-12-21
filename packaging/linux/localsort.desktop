@@ -1,0 +1,8 @@
+[Desktop Entry]
+Type=Application
+Name=LocalSort
+Comment=Private, offline photo sorter
+Exec=LocalSort
+Icon=localsort
+Terminal=false
+Categories=Graphics;Photography;

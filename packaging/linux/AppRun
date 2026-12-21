@@ -1,0 +1,14 @@
+#!/bin/sh
+# LocalSort AppImage. No arguments: the window. With arguments: the command
+# line, e.g.  ./LocalSort.AppImage sort ~/Pictures ~/Sorted
+HERE="$(dirname "$(readlink -f "$0")")"
+APP="$HERE/usr/lib/localsort"
+# Qt's web view runs Chromium, whose sandbox is blocked on some systems
+# (e.g. Ubuntu 24.04 limits it for apps outside the package manager). The view
+# only ever shows LocalSort's own page from this computer, under a strict
+# Content-Security-Policy, so it runs without that sandbox.
+export QTWEBENGINE_DISABLE_SANDBOX="${QTWEBENGINE_DISABLE_SANDBOX:-1}"
+if [ "$#" -gt 0 ]; then
+  exec "$APP/localsort-cli" "$@"
+fi
+exec "$APP/LocalSort"

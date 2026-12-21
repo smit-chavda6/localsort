@@ -96,6 +96,18 @@ def check_folders(sources: list[str], library: str) -> tuple[list[Path], Path]:
     return paths, lib
 
 
+def self_command() -> list[str]:
+    """How to run a LocalSort command in a new process.
+
+    A packaged app has a console twin (localsort-cli) next to the window app,
+    so command output can be read; otherwise it's `python -m localsort`."""
+    if getattr(sys, "frozen", False):
+        exe = Path(sys.executable)
+        twin = exe.with_name("localsort-cli" + exe.suffix)
+        return [str(twin if twin.is_file() else exe)]
+    return [sys.executable, "-m", "localsort"]
+
+
 # --- background jobs ---------------------------------------------------------
 class Job:
     """One long task (sorting, downloading...) with progress for the screen."""
@@ -303,9 +315,7 @@ class Shell:
         """Runs `localsort setup` as its own process: the only one allowed online."""
         job.step = "Downloading the AI model (once, about 200 MB)"
         job.unit = "bytes"
-        # A packaged app runs its own commands; otherwise it's `python -m localsort`.
-        cmd = [sys.executable] if getattr(sys, "frozen", False) else [
-            sys.executable, "-m", "localsort"]
+        cmd = self_command()
         if self.model_dir:
             cmd += ["--model-dir", str(self.model_dir)]
         cmd += ["setup", "--progress"]
@@ -650,7 +660,10 @@ def run(model_dir: Path | None = None, window: bool = True, port: int = 0) -> in
                                         text_select=True)
             native.window = win
             try:
-                webview.start(private_mode=True)
+                # The Linux app ships Qt's web view; elsewhere pywebview picks the
+                # system's own (Edge WebView2 on Windows, GTK or Qt on Linux).
+                packaged_linux = getattr(sys, "frozen", False) and sys.platform.startswith("linux")
+                webview.start(private_mode=True, gui="qt" if packaged_linux else None)
                 return 0
             except Exception as e:  # no usable window toolkit: fall back to the browser
                 print(f"Couldn't open the LocalSort window ({e}); using the browser instead.")
