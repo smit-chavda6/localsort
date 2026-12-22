@@ -1,88 +1,117 @@
 <script module lang="ts">
-  export type Mode = "review" | "library" | "blurry" | "trash" | "locked" | "person";
+  export type Mode = "review" | "library" | "blurry" | "trash" | "locked" | "person" | "look";
 </script>
 
 <script lang="ts">
-  import { folderLabel, groupFolders } from "../lib/folders";
-  import Mark from "./Mark.svelte";
-  import { app } from "../lib/state.svelte";
-  import { bytes, pct, takenDate } from "../lib/api";
+  import { tick } from "svelte";
+  import Icon from "./Icon.svelte";
+  import Stage from "./Stage.svelte";
+  import Tab from "./Tab.svelte";
+  import { bytes, pct, plural, takenDate, thumb } from "../lib/api";
   import * as act from "../lib/actions";
+  import { colorOf } from "../lib/colors";
+  import { shell } from "../lib/shell.svelte";
+  import { app } from "../lib/state.svelte";
   import type { Photo } from "../lib/types";
 
-  // One photo at a time, like culling on a light table: look, decide, next.
+  // One photo, the whole window. Decide, and it goes to its folder; the next one appears.
   let {
-    photos = $bindable(), index = $bindable(0), mode, onclose, onchanged,
+    photos = $bindable(), index = $bindable(0), mode, title, stays = () => true, onclose,
   }: {
-    photos: Photo[]; index?: number; mode: Mode;
-    onclose?: () => void; onchanged?: () => void;
+    photos: Photo[]; index?: number; mode: Mode; title: string;
+    /** After a move, does the photo still belong in this list? */
+    stays?: (p: Photo) => boolean;
+    onclose: () => void;
   } = $props();
 
   const photo = $derived(photos[index]);
   let busy = $state(false);
-  let drawing = $state<"keep" | "remove" | null>(null);
-  let loaded = $state(false);
-  /** Decisions made in this session, shown on the filmstrip. */
-  let decided = $state<Record<number, "keep" | "remove">>({});
-  let stripEl: HTMLDivElement | undefined = $state();
+  let percent = $state(100);
+  let stage: Stage | undefined = $state();
+  let panel: HTMLElement | undefined = $state();
+  let done = $state(0);
 
-  const review = $derived(app.summary?.review_folder ?? "_Review");
-  const isUnsure = $derived(photo?.category === review);
+  $effect(() => { app.viewing = true; return () => { app.viewing = false; }; });
+  // The last photo was dealt with: back to the list. (Review shows its own ending.)
+  $effect(() => { if (!photo) onclose(); });
+  // Undo brings the photo back into view.
+  $effect(() => {
+    const u = app.undone;
+    if (!u) return;
+    app.undone = null;
+    const at = photos.findIndex((p) => p.id === u.photo.id);
+    if (at >= 0) { photos[at] = { ...photos[at], ...u.photo }; index = at; }
+    else { photos.splice(index, 0, u.photo); if (done) done--; }
+  });
 
-  /** Every folder, with the AI's score, best first. Number keys follow this order. */
+  const unsureName = $derived(app.summary?.review_folder ?? "_Review");
+  const unsure = $derived(photo?.category === unsureName);
+  const files = $derived(mode === "review" || mode === "library" || mode === "person");
+
+  /** The likely folders first, then ones you used lately. Number keys follow this order. */
   const choices = $derived.by(() => {
-    if (!photo || !app.summary) return [];
-    const scores = new Map((photo.scores ?? photo.top).map((s) => [s.category, s.score]));
-    const names = new Set([...app.summary.categories, photo.category]);
-    names.delete(review);
-    return [...names]
-      .map((c) => ({ category: c, score: scores.get(c) ?? 0 }))
-      .sort((a, b) => b.score - a.score || a.category.localeCompare(b.category));
-  });
-  const keyed = $derived(choices.slice(0, 9));
-  const others = $derived(groupFolders(choices.slice(9).map((c) => [c.category, c] as [string, typeof c])));
-
-  // Show the small thumbnail at once, then swap in the full photo when it arrives.
-  $effect(() => {
-    void photo?.id;
-    loaded = false;
-    const next = photos[index + 1];
-    if (next && !next.locked) new Image().src = `image/${next.id}`;
-  });
-  // Keep the current photo in view on the filmstrip, scrolling only the strip
-  // (scrollIntoView would also scroll the whole page).
-  $effect(() => {
-    void index;
-    const strip = stripEl;
-    const cur = strip?.querySelector<HTMLElement>('[aria-current="true"]');
-    if (!strip || !cur) return;
-    const target = cur.offsetLeft - strip.clientWidth / 2 + cur.clientWidth / 2;
-    strip.scrollTo({ left: Math.max(0, target), behavior: "smooth" });
-  });
-
-  function advance(removed: boolean) {
-    if (removed) {
-      photos.splice(index, 1);
-      if (index >= photos.length) index = Math.max(0, photos.length - 1);
-    } else if (index < photos.length - 1) {
-      index++;
+    if (!photo || !files) return [];
+    const all = (photo.scores ?? photo.top).filter((s) => s.category !== unsureName);
+    const scored = all.filter((s, i) => i < 4 || s.score >= 0.02).slice(0, 7);
+    const names = new Set(scored.map((s) => s.category));
+    const out = scored.map((s) => ({ category: s.category, score: s.score as number | null }));
+    if (!unsure && !names.has(photo.category)) {
+      out.unshift({ category: photo.category, score: null });
+      names.add(photo.category);
     }
+    for (const r of app.recent) {
+      if (out.length >= 9) break;
+      if (!names.has(r)) { out.push({ category: r, score: null }); names.add(r); }
+    }
+    return out.slice(0, 9);
+  });
+
+  /** Only the photos near this one are on the strip, so huge folders stay quick. */
+  const from = $derived(Math.max(0, index - 30));
+  const near = $derived(photos.slice(from, index + 31));
+  let strip: HTMLDivElement | undefined = $state();
+  $effect(() => {
+    void index; void photos.length;
+    tick().then(() => {
+      const cur = strip?.querySelector<HTMLElement>('[aria-current="true"]');
+      if (strip && cur) strip.scrollTo({ left: cur.offsetLeft - strip.clientWidth / 2 + cur.clientWidth / 2 });
+    });
+  });
+
+  const calm = () => matchMedia("(prefers-reduced-motion: reduce)").matches;
+  /** Send the picture to the folder it was filed in. */
+  async function fly(target: Element | null | undefined) {
+    const el = stage?.element();
+    if (!el || calm()) return;
+    const a = el.getBoundingClientRect();
+    const b = (target ?? panel)?.getBoundingClientRect();
+    if (!b) return;
+    const dx = b.left + 30 - (a.left + a.width / 2);
+    const dy = b.top + b.height / 2 - (a.top + a.height / 2);
+    await el.animate(
+      [{ transform: el.style.transform, opacity: 1 }, { transform: `translate(${dx}px, ${dy}px) scale(0.05)`, opacity: 0.5 }],
+      { duration: 260, easing: "cubic-bezier(.5,0,.8,.4)" },
+    ).finished.catch(() => {});
   }
 
-  /** Run a decision: draw the mark, then move on. */
-  async function decide(kind: "keep" | "remove", run: () => Promise<Photo | void>, leaves: boolean) {
+  async function decide(run: () => Promise<Photo | void>, target?: string) {
     if (busy || !photo) return;
     busy = true;
-    const current = photo;
+    const id = photo.id;
     try {
       const updated = await run();
-      decided[current.id] = kind;
-      drawing = kind;
-      await new Promise((r) => setTimeout(r, matchMedia("(prefers-reduced-motion: reduce)").matches ? 0 : 420));
-      drawing = null;
-      if (updated && !leaves) photos[index] = updated;
-      advance(leaves);
-      onchanged?.();
+      await fly(target ? panel?.querySelector(`[data-to="${CSS.escape(target)}"]`) : panel?.querySelector("[data-main]"));
+      const at = photos.findIndex((p) => p.id === id);
+      done++;
+      if (at < 0) return;
+      const keeps = updated && mode !== "review" && mode !== "blurry" && mode !== "trash" && !updated.trashed && stays(updated);
+      if (keeps) {
+        photos[at] = { ...photos[at], ...updated };
+        if (at < photos.length - 1) index = at + 1;
+      } else {
+        photos.splice(at, 1);
+        if (index >= photos.length) index = Math.max(0, photos.length - 1);
+      }
     } catch (e) {
       app.fail(e);
     } finally {
@@ -90,250 +119,244 @@
     }
   }
 
-  const leavesOnFile = $derived(mode === "review");
   function fileTo(category: string | null) {
     if (!photo) return;
-    if (category === null && isUnsure) { app.notify("Choose a folder for this one first"); return; }
-    const moved = category !== null && category !== photo.category;
-    const leaves = leavesOnFile || (mode === "library" && moved && app.view.kind === "folder");
-    decide("keep", () => act.file(photo, category), leaves);
+    if (category === null && unsure) { app.notify("Choose a folder for this one first"); return; }
+    const p = photo;
+    decide(() => act.file(p, category === p.category ? null : category), category ?? p.category);
   }
-  async function otherFolder(value: string) {
-    if (value === "__new__") {
-      const name = await app.askNewFolder();
-      if (name) fileTo(name);
-    } else if (value) {
-      fileTo(value);
-    }
+  async function other() {
+    const name = await app.pickFolder("Move this photo to", unsure ? null : photo?.category);
+    if (name) fileTo(name);
   }
-  const toTrash = () => photo && decide("remove", () => act.trash(photo), true);
-  const toRestore = () => photo && decide("keep", () => act.restore(photo), true);
-  const keepSharp = () => photo && decide("keep", () => act.keepSharp(photo), true);
-  const toLock = () => photo && decide("keep", () => act.lock(photo), true);
-  const moveOut = () => photo && decide("keep", () => act.moveOutOfLocked(photo), true);
-  const notThem = () => photo && decide("remove", () => act.notThisPerson(photo), true);
+  const run = (fn: (p: Photo) => Promise<Photo | void>) => { const p = photo; if (p) decide(() => fn(p)); };
+  const toTrash = () => run(act.trash);
+
+  let root: HTMLDivElement | undefined = $state();
+  // Keys belong to the photo: after opening it or clicking any button, Enter means
+  // "keep", not "press that button again". (Tabbing to a button still works.)
+  $effect(() => { root?.focus({ preventScroll: true }); });
+  function takeKeys(e: MouseEvent) {
+    if (e.detail > 0 && !document.querySelector("dialog[open]")) root?.focus({ preventScroll: true });
+  }
+  function fullscreen() {
+    if (document.fullscreenElement) void document.exitFullscreen();
+    else root?.requestFullscreen?.().catch(() => app.notify("This window can't go full screen", { error: true }));
+  }
 
   function onkeydown(e: KeyboardEvent) {
     const t = e.target as HTMLElement;
     if (["INPUT", "SELECT", "TEXTAREA"].includes(t.tagName) || document.querySelector("dialog[open]")) return;
     if (e.metaKey || e.ctrlKey || e.altKey || !photo) return;
-    const k = e.key;
+    const k = e.key.length === 1 ? e.key.toLowerCase() : e.key;
+    const enter = k === "Enter" && t.tagName !== "BUTTON";
     if (k === "ArrowRight") index = Math.min(photos.length - 1, index + 1);
     else if (k === "ArrowLeft") index = Math.max(0, index - 1);
-    else if (k === "Escape" && onclose) onclose();
-    else if (k.toLowerCase() === "z") app.undo();
-    else if (k.toLowerCase() === "t" && photo.has_text) app.textPhoto = photo;
+    else if (k === "Home") index = 0;
+    else if (k === "End") index = photos.length - 1;
+    else if (k === "Escape") onclose();
+    else if (k === "+" || k === "=") stage?.zoomIn();
+    else if (k === "-") stage?.zoomOut();
+    else if (k === "0") stage?.reset();
+    else if (k === "f") fullscreen();
+    else if (k === "z") app.undo();
+    else if (k === "t" && photo.has_text) app.textPhoto = photo;
     else if (k === "?") app.keysOpen = true;
-    else if (mode === "review" || mode === "library" || mode === "person") {
-      if (/^[1-9]$/.test(k) && keyed[Number(k) - 1]) fileTo(keyed[Number(k) - 1].category);
-      else if (k === "Enter" && t.tagName !== "BUTTON") fileTo(null);
-      else if (k.toLowerCase() === "x") toTrash();
-      else return;
-    } else if (mode === "blurry" && k.toLowerCase() === "x") toTrash();
-    else if (mode === "blurry" && k === "Enter" && t.tagName !== "BUTTON") keepSharp();
-    else if (mode === "trash" && k === "Enter" && t.tagName !== "BUTTON") toRestore();
+    else if (files && /^[1-9]$/.test(k)) { const c = choices[Number(k) - 1]; if (c) fileTo(c.category); }
+    else if (files && enter) fileTo(null);
+    else if (files && k === "m") other();
+    else if ((files || mode === "blurry") && (k === "x" || k === "Delete")) toTrash();
+    else if (mode === "blurry" && enter) run(act.keepSharp);
+    else if (mode === "trash" && enter) run(act.restore);
     else return;
     e.preventDefault();
   }
 
   const facts = $derived.by(() => {
-    if (!photo) return [];
-    const rows: [string, string][] = [];
-    const when = takenDate(photo.taken);
-    // From the camera's data when there is some, otherwise the file's date.
-    if (when) rows.push(["Date", when]);
-    if (photo.folder) rows.push(["Folder", photo.folder.replace(review, "Unsure")]);
-    if (photo.width) rows.push(["Size", `${photo.width} × ${photo.height}, ${bytes(photo.size)}`]);
-    return rows;
+    if (!photo) return "";
+    return [takenDate(photo.taken), photo.width ? `${photo.width} × ${photo.height}` : "", photo.size ? bytes(photo.size) : ""]
+      .filter(Boolean).join(", ");
   });
+  async function reveal() {
+    try { await shell.post("reveal", { image_id: photo.id }); } catch (e) { app.fail(e); }
+  }
 </script>
 
 <svelte:window {onkeydown} />
 
 {#if photo}
-  <div class="viewer">
-    <div class="stage">
-      {#if photo.missing}
-        <p class="missing">This file is missing from the folder.</p>
-      {:else}
-        {#if !loaded}<img class="placeholder" src="thumb/{photo.id}" alt="" />{/if}
-        <img class={["full", { loaded }]} src="image/{photo.id}" alt={photo.name}
-             onload={() => (loaded = true)} />
-      {/if}
-      {#if drawing}<Mark kind={drawing} draw size="stage" />{/if}
-      {#if index > 0}
-        <button class="hit prev" aria-label="Previous photo" onclick={() => index--}>‹</button>
-      {/if}
-      {#if index < photos.length - 1}
-        <button class="hit next" aria-label="Next photo" onclick={() => index++}>›</button>
-      {/if}
-      <span class="position">{index + 1} of {photos.length}</span>
+<!-- svelte-ignore a11y_no_noninteractive_element_interactions, a11y_click_events_have_key_events -->
+<div class="viewer" bind:this={root} role="region" aria-label="Photo" tabindex="-1" onclick={takeKeys}>
+  <div class="bar">
+    <button class="btn quiet" onclick={onclose}><Icon name="back" size={18} /> {title}</button>
+    <p class="where">
+      {#if mode === "review"}{plural(photos.length, "photo")} left{#if done}, {done} checked{/if}{:else}{index + 1} of {photos.length}{/if}
+    </p>
+    <div class="zoom" role="group" aria-label="Zoom">
+      <button class="btn icon" aria-label="Zoom out" title="Zoom out (-)" onclick={() => stage?.zoomOut()}><Icon name="minus" /></button>
+      <button class="btn amount" title="Fit to window (0)" onclick={() => stage?.reset()}>{percent}%</button>
+      <button class="btn icon" aria-label="Zoom in" title="Zoom in (+)" onclick={() => stage?.zoomIn()}><Icon name="plus" /></button>
     </div>
-
-    <aside class="panel" aria-label="About this photo">
-      <div>
-        <h2>{photo.name}</h2>
-        {#if facts.length}
-          <dl class="facts">
-            {#each facts as [k, v]}<dt>{k}</dt><dd>{v}</dd>{/each}
-          </dl>
-        {/if}
-      </div>
-
-      {#if photo.filed_by_text && !photo.reviewed}
-        <p class="note">Filed under {folderLabel(photo.category)} because it's mostly text.</p>
-      {/if}
-      {#if photo.no_text && !photo.reviewed}
-        <p class="note">Looked like a document, but there's no text in it, so it went to {folderLabel(photo.category)}.</p>
-      {/if}
-      {#if photo.learned}<p class="note">Filed like a similar photo you sorted before.</p>{/if}
-      {#if photo.corrected_from && photo.reviewed}
-        <p class="note">You moved this from {act.folderLabel(photo.corrected_from)}.</p>
-      {/if}
-      {#if photo.blurry}<p class="note warn">Looks out of focus or shaky.</p>{/if}
-
-      {#if mode === "review" || mode === "library" || mode === "person"}
-        <div>
-          <p class="choices-title">
-            {#if isUnsure}LocalSort isn't sure. Which folder?{:else}Folder, and how sure LocalSort is{/if}
-          </p>
-          <ul class="choices">
-            {#each keyed as c, i (c.category)}
-              <li>
-                <button class={["choice", { current: c.category === photo.category }]}
-                        onclick={() => fileTo(c.category === photo.category ? null : c.category)}
-                        disabled={busy}
-                        aria-label="{c.category === photo.category ? 'Keep in' : 'Move to'} {c.category}, {pct(c.score)}">
-                  <kbd>{i + 1}</kbd>
-                  <span class="label">{folderLabel(c.category)}</span>
-                  <span class="track"><span class="fill" style:width={pct(c.score)}></span></span>
-                  <span class="pct">{pct(c.score)}</span>
-                </button>
-              </li>
-            {/each}
-          </ul>
-          <div class="more">
-            <select class="select" aria-label="Move to another folder" disabled={busy}
-                    onchange={(e) => { const v = e.currentTarget.value; e.currentTarget.value = ""; otherFolder(v); }}>
-              <option value="">Another folder…</option>
-              {#each others as g (g.main)}
-                <optgroup label={g.main}>
-                  {#if g.own}<option value={g.main}>{g.main}</option>{/if}
-                  {#each g.subs as c (c.name)}<option value={c.name}>{c.sub}</option>{/each}
-                </optgroup>
-              {/each}
-              <option value="__new__">New folder…</option>
-            </select>
-          </div>
-        </div>
-        <div class="actions">
-          <button class="btn primary" onclick={() => fileTo(null)} disabled={busy || isUnsure}
-                  title={isUnsure ? undefined : `Keep in ${folderLabel(photo.category)}`}
-                  aria-label={isUnsure ? undefined : `${photo.reviewed ? "Keep" : "Looks right"}: keep in ${folderLabel(photo.category)}`}>
-            {#if isUnsure}Choose a folder above{:else}{photo.reviewed ? "Keep here" : "Looks right"} <kbd>Enter</kbd>{/if}
-          </button>
-          {#if photo.has_text}<button class="btn" onclick={() => (app.textPhoto = photo)}>Text <kbd>T</kbd></button>{/if}
-          {#if app.summary?.locked.set_up}<button class="btn" onclick={toLock} disabled={busy}>Lock</button>{/if}
-          {#if mode === "person"}<button class="btn" onclick={notThem} disabled={busy}>Not this person</button>{/if}
-          <button class="btn danger" onclick={toTrash} disabled={busy}>Trash <kbd>X</kbd></button>
-        </div>
-      {:else if mode === "blurry"}
-        <div class="actions">
-          <button class="btn primary" onclick={keepSharp} disabled={busy}>Keep it <kbd>Enter</kbd></button>
-          <button class="btn danger" onclick={toTrash} disabled={busy}>Trash <kbd>X</kbd></button>
-        </div>
-      {:else if mode === "trash"}
-        <div class="actions">
-          <button class="btn primary" onclick={toRestore} disabled={busy}>Restore <kbd>Enter</kbd></button>
-        </div>
-        <p class="hint">Stays here until you run <code>localsort empty-trash</code>.</p>
-      {:else if mode === "locked"}
-        <div class="actions">
-          {#if photo.has_text}<button class="btn" onclick={() => (app.textPhoto = photo)}>Text <kbd>T</kbd></button>{/if}
-          <button class="btn" onclick={moveOut} disabled={busy}>Move out of locked folder</button>
-        </div>
-      {/if}
-
-      <p class="hint">
-        {#if onclose}<button class="btn link" onclick={onclose}>Back to the grid</button> or press <kbd>Esc</kbd>.{/if}
-        <button class="btn link" onclick={() => (app.keysOpen = true)}>Keyboard shortcuts</button>
-      </p>
-    </aside>
-
-    <div class="strip" bind:this={stripEl} aria-label="Photos in this set">
-      {#each photos as p, i (p.id)}
-        <button class="thumb" aria-current={i === index ? "true" : undefined}
-                aria-label="{p.name}{decided[p.id] ? ', done' : ''}" onclick={() => (index = i)}>
-          <img src="thumb/{p.id}" alt="" loading="lazy" />
-          {#if decided[p.id]}<Mark kind={decided[p.id]} size="strip" />{/if}
-        </button>
-      {/each}
-    </div>
+    <button class="btn icon" aria-label="Full screen" title="Full screen (F)" onclick={fullscreen}><Icon name="full" /></button>
   </div>
+
+  <div class="stage">
+    {#key photo.id}<Stage bind:this={stage} {photo} bind:percent />{/key}
+    {#if index > 0}
+      <button class="step prev" aria-label="Previous photo" onclick={() => index--}><Icon name="back" size={26} /></button>
+    {/if}
+    {#if index < photos.length - 1}
+      <button class="step next" aria-label="Next photo" onclick={() => index++}><Icon name="next" size={26} /></button>
+    {/if}
+  </div>
+
+  <aside class="panel" aria-label="About this photo" bind:this={panel}>
+    <div>
+      <h2 title={photo.name}>{photo.name}</h2>
+      <p class="facts">{facts}</p>
+      {#if photo.folder && mode !== "locked"}
+        {#if shell.on && shell.state?.pickers}
+          <button class="btn link small" onclick={reveal}>Show in its folder</button>
+        {/if}
+      {/if}
+    </div>
+
+    {#if photo.filed_by_text && !photo.reviewed}
+      <p class="note">Filed in {act.label(photo.category)} because it's mostly text.</p>
+    {:else if photo.no_text && !photo.reviewed}
+      <p class="note">It looked like a document but has no text, so it went to {act.label(photo.category)}.</p>
+    {:else if photo.learned && !photo.reviewed}
+      <p class="note">Filed like a similar photo you sorted before.</p>
+    {:else if photo.corrected_from && photo.reviewed}
+      <p class="note">You moved this here from {act.label(photo.corrected_from)}.</p>
+    {/if}
+    {#if photo.blurry && mode !== "blurry"}<p class="note warn">The photo itself is out of focus or shaky.</p>{/if}
+
+    {#if files}
+      <div class="choose">
+        <h3>{unsure ? "Where does this one go?" : photo.reviewed ? "Checked. In this folder:" : "Is this the right folder?"}</h3>
+        <ul>
+          {#each choices as c, i (c.category)}
+            {const here = $derived(c.category === photo.category)}
+            <li>
+              <button class={["choice", { here }]} style:--c={colorOf(c.category)} disabled={busy} data-to={c.category}
+                      onclick={() => fileTo(here ? null : c.category)}
+                      aria-label="{here ? 'Keep in' : 'Move to'} {act.label(c.category)}{c.score === null ? '' : `, ${pct(c.score)} sure`}">
+                <span class="key">{i + 1}</span>
+                <span class="name">{act.label(c.category)}</span>
+                <span class="sure">{c.score === null ? (here ? "" : "recent") : pct(c.score)}</span>
+                <span class="level" style:width={pct(c.score ?? 0)}></span>
+              </button>
+            </li>
+          {/each}
+        </ul>
+        <button class="btn quiet wide" onclick={other} disabled={busy}><Icon name="folder" size={18} /> Another folder… <kbd>M</kbd></button>
+      </div>
+      <div class="actions">
+        {#if !unsure}
+          <button class="btn filed main" data-main style:--c={colorOf(photo.category)} onclick={() => fileTo(null)} disabled={busy}>
+            <Icon name="check" size={18} /> {photo.reviewed ? "Keep in" : "Yes, keep in"} {act.label(photo.category).split(" › ").at(-1)} <kbd>Enter</kbd>
+          </button>
+        {/if}
+        <button class="btn danger" onclick={toTrash} disabled={busy}>Trash <kbd>X</kbd></button>
+        {#if app.summary?.locked.set_up}
+          <button class="btn" onclick={() => run(act.lock)} disabled={busy}><Icon name="lock" size={18} /> Lock</button>
+        {/if}
+        {#if photo.has_text}<button class="btn" onclick={() => (app.textPhoto = photo)}>Text <kbd>T</kbd></button>{/if}
+        {#if mode === "person"}<button class="btn" onclick={() => run(act.notThisPerson)} disabled={busy}>Not this person</button>{/if}
+      </div>
+    {:else if mode === "blurry"}
+      <div class="actions">
+        <button class="btn primary main" data-main onclick={() => run(act.keepSharp)} disabled={busy}>Keep it <kbd>Enter</kbd></button>
+        <button class="btn danger" onclick={toTrash} disabled={busy}>Trash <kbd>X</kbd></button>
+      </div>
+    {:else if mode === "trash"}
+      <div class="actions">
+        <button class="btn primary main" data-main onclick={() => run(act.restore)} disabled={busy}>Restore <kbd>Enter</kbd></button>
+      </div>
+      <p class="muted small">Goes back to <Tab folder={photo.category} size={14} /> {act.label(photo.category)}.</p>
+    {:else if mode === "locked"}
+      <div class="actions">
+        {#if photo.has_text}<button class="btn" onclick={() => (app.textPhoto = photo)}>Text <kbd>T</kbd></button>{/if}
+        <button class="btn" data-main onclick={() => run(act.moveOutOfLocked)} disabled={busy}>Move out of the locked folder</button>
+      </div>
+    {/if}
+    <button class="btn link small keys" onclick={() => (app.keysOpen = true)}>Keyboard shortcuts</button>
+  </aside>
+
+  <div class="strip" bind:this={strip} aria-label="Photos nearby">
+    {#each near as p, i (p.id)}
+      <button aria-current={from + i === index ? "true" : undefined} aria-label={p.name} onclick={() => (index = from + i)}>
+        {#if !p.missing}<img src={thumb(p.id, 110)} alt="" />{/if}
+      </button>
+    {/each}
+  </div>
+</div>
 {/if}
 
 <style>
-  .viewer { display: grid; grid-template-columns: minmax(0, 1fr) 320px; gap: var(--s5); }
-  .stage {
-    position: relative; display: grid; place-items: center; overflow: hidden;
-    min-height: 360px; height: calc(100vh - var(--bar-h) - 250px); background: var(--well);
+  .viewer {
+    position: fixed; inset: 0; z-index: 20; outline: none; display: grid; background: var(--ground);
+    grid-template: "bar panel" auto "stage panel" minmax(0, 1fr) "strip panel" auto / minmax(0, 1fr) 348px;
   }
-  /* The small preview and the full photo occupy exactly the same box. */
-  .stage img { grid-area: 1 / 1; width: 100%; height: 100%; object-fit: contain; display: block; }
-  .placeholder { filter: blur(1.5px); }
-  .full { opacity: 0; transition: opacity 0.15s; }
-  .full.loaded { opacity: 1; }
-  .missing { color: var(--dim); }
-  .hit {
-    position: absolute; top: 0; bottom: 0; width: 14%; border: 0; background: none;
-    color: var(--paper); font-size: 2.5rem; opacity: 0;
-  }
-  .hit:hover, .hit:focus-visible { opacity: 0.85; background: rgba(0, 0, 0, 0.18); }
-  .prev { left: 0; } .next { right: 0; }
-  .position {
-    position: absolute; left: var(--s3); bottom: var(--s3); padding: 2px var(--s2); border-radius: 4px;
-    background: rgba(20, 20, 20, 0.7); color: var(--paper); font-size: var(--t-sm);
-  }
+  .bar { grid-area: bar; display: flex; align-items: center; gap: var(--s4); padding: var(--s3) var(--s4); min-width: 0; }
+  .bar .btn { background: none; border-color: transparent; }
+  .bar .btn:hover { background: var(--press); }
+  .where { flex: 1; margin: 0; color: var(--dim); white-space: nowrap; }
+  .zoom { display: flex; }
+  .amount { width: 64px; padding: 0; font-variant-numeric: tabular-nums; }
 
-  .panel { display: flex; flex-direction: column; gap: var(--s4); min-width: 0; }
-  h2 { margin: 0 0 var(--s2); font-size: var(--t-xl); line-height: 1.1; font-weight: 750;
-       font-stretch: var(--narrow); overflow-wrap: anywhere; }
-  .facts { display: grid; grid-template-columns: auto 1fr; gap: 2px var(--s3); margin: 0; font-size: var(--t-sm); }
-  .facts dt { color: var(--dim); }
-  .facts dd { margin: 0; overflow-wrap: anywhere; }
-  .note { margin: 0; padding-left: var(--s3); border-left: 2px solid var(--amber); font-size: var(--t-sm); }
-  .note.warn { border-color: var(--red); }
+  .stage { grid-area: stage; position: relative; min-height: 0; }
+  .step {
+    position: absolute; top: 50%; translate: 0 -50%; display: grid; place-items: center; width: 48px; height: 72px;
+    border: 0; border-radius: 10px; background: var(--sheet); opacity: 0; transition: opacity 0.12s;
+  }
+  .stage:hover .step, .step:focus-visible { opacity: 0.88; }
+  .stage .step:hover { opacity: 1; }
+  .prev { left: var(--s4); }
+  .next { right: var(--s4); }
+  @media (hover: none) { .step { opacity: 0.88; } }
 
-  .choices-title { margin: 0 0 var(--s2); font-size: var(--t-sm); color: var(--dim); }
-  .choices { display: flex; flex-direction: column; gap: 1px; margin: 0 0 var(--s2); padding: 0; list-style: none; }
+  .panel {
+    grid-area: panel; display: flex; flex-direction: column; gap: var(--s5); padding: var(--s5); overflow-y: auto;
+    background: var(--sheet);
+  }
+  h2 { margin: 0; font-size: var(--t-lg); overflow-wrap: anywhere; }
+  .facts { margin: var(--s1) 0; color: var(--dim); font-size: var(--t-sm); }
+  .note { margin: calc(-1 * var(--s2)) 0 0; padding: var(--s2) var(--s3); border-radius: 8px; background: var(--sunk); font-size: var(--t-sm); }
+  .note.warn { color: var(--warn); }
+  h3 { margin: 0 0 var(--s3); font-size: var(--t-lg); }
+  ul { display: flex; flex-direction: column; gap: var(--s1); margin: 0 0 var(--s2); padding: 0; list-style: none; }
   .choice {
-    display: grid; grid-template-columns: 28px minmax(0, 1fr) 72px 40px; align-items: center; gap: var(--s2);
-    width: 100%; padding: 5px var(--s2); border: 0; border-radius: 5px; background: none; text-align: left;
+    position: relative; display: flex; align-items: center; gap: var(--s3); width: 100%; min-height: 40px;
+    padding: 0 var(--s3) 0 0; border: 0; border-radius: 8px; overflow: hidden; background: var(--sunk); text-align: left;
   }
-  .choice:hover:not(:disabled) { background: var(--raised); }
-  .choice kbd { background: none; border-color: var(--line); color: var(--dim); }
-  .label { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-  .track { height: 4px; background: var(--line); border-radius: 2px; overflow: hidden; }
-  .fill { display: block; height: 100%; background: var(--dim); }
-  .pct { color: var(--dim); font-size: var(--t-sm); text-align: right; }
-  .choice.current { background: var(--raised); box-shadow: inset 3px 0 0 var(--amber); }
-  .choice.current .fill { background: var(--amber); }
-  .choice.current .label { font-weight: 650; }
-  .more .select { width: 100%; }
-
+  .choice > span:not(.level) { position: relative; z-index: 1; }
+  .key { align-self: stretch; display: grid; place-items: center; width: 34px; background: var(--c); color: #fff; font-weight: 700; }
+  .name { flex: 1; min-width: 0; padding: 6px 0; line-height: 1.2; }
+  .sure { color: var(--dim); font-size: var(--t-sm); font-variant-numeric: tabular-nums; }
+  .level { position: absolute; inset: 0 auto 0 0; background: var(--c); opacity: 0.17; }
+  .choice:hover:not(:disabled) { background: color-mix(in srgb, var(--c) 26%, var(--sheet)); }
+  .choice.here { box-shadow: inset 0 0 0 2px var(--c); }
+  .choice.here .name { font-weight: 700; }
+  .choice:disabled { cursor: default; }
+  .wide { width: 100%; }
   .actions { display: flex; flex-wrap: wrap; gap: var(--s2); }
-  .actions .primary { flex: 1 1 100%; min-width: 0; white-space: normal; }
-  .hint { margin: 0; color: var(--dim); font-size: var(--t-sm); }
-  .hint .btn.link { font-size: inherit; }
-  code { font: inherit; color: var(--paper); }
+  .actions .btn { flex: 1 1 auto; }
+  .main { flex-basis: 100% !important; min-height: 48px; min-width: 0; white-space: normal; }
+  .keys { align-self: flex-start; margin-top: auto; color: var(--dim); }
 
-  .strip { grid-column: 1 / -1; display: flex; gap: 3px; overflow-x: auto; padding-bottom: var(--s2); }
-  .thumb { position: relative; flex: 0 0 76px; height: 76px; padding: 0; border: 0; background: var(--well); }
-  .thumb img { width: 100%; height: 100%; object-fit: contain; display: block; }
-  .thumb[aria-current="true"] { outline: 2px solid var(--amber); outline-offset: -2px; }
+  .strip { grid-area: strip; display: flex; gap: 6px; overflow-x: auto; padding: var(--s3) var(--s4); scrollbar-width: thin; }
+  .strip button { position: relative; flex: 0 0 64px; height: 64px; padding: 0; border: 0; border-radius: 6px; overflow: hidden; background: var(--press); }
+  .strip img { width: 100%; height: 100%; object-fit: cover; display: block; opacity: 0.62; }
+  .strip button:hover img { opacity: 1; }
+  .strip button[aria-current="true"] { outline: 3px solid var(--ink); outline-offset: 1px; }
+  .strip button[aria-current="true"] img { opacity: 1; }
 
-  @media (max-width: 960px) {
-    .viewer { grid-template-columns: 1fr; }
-    .stage { height: 52vh; }
+  @media (max-width: 860px) {
+    .viewer { grid-template: "bar" auto "stage" minmax(0, 1fr) "panel" minmax(0, auto) / 1fr; }
+    .strip { display: none; }
+    .panel { max-height: 48vh; padding: var(--s4); gap: var(--s3); }
+    .bar { gap: var(--s2); padding: var(--s2); }
   }
 </style>

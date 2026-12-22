@@ -48,6 +48,15 @@ export interface Summary {
   people: number;
 }
 
+/** A main folder on the home screen. `covers` is empty for private folders. */
+export interface LibraryFolder {
+  name: string;
+  total: number;
+  unreviewed: number;
+  covers: number[];
+  subs: { name: string; total: number }[];
+}
+
 export interface DuplicateGroup { kind: "exact" | "similar"; keep: number; images: Photo[] }
 
 export interface SearchResults {
@@ -60,6 +69,7 @@ export interface SearchResults {
 }
 
 export type View =
+  | { kind: "home" }
   | { kind: "todo" }
   | { kind: "all" }
   | { kind: "folder"; name: string }

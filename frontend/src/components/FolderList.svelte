@@ -1,4 +1,5 @@
 <script lang="ts">
+  import Icon from "./Icon.svelte";
   import { chooseFolder } from "../lib/folderpick";
 
   let { folders = $bindable(), start }: { folders: string[]; start?: string } = $props();
@@ -11,24 +12,22 @@
   }
 </script>
 
-<ul class="list">
-  {#each folders as f (f)}
-    <li>
-      <svg viewBox="0 0 16 16" aria-hidden="true"><path d="M1.5 3.5h5l1.5 1.5h6.5v8h-13z" /></svg>
-      <span class="path" title={f}>{f}</span>
-      <button type="button" class="btn quiet x" aria-label="Remove {f}"
-              onclick={() => (folders = folders.filter((x) => x !== f))}>Remove</button>
-    </li>
-  {/each}
-</ul>
-<button type="button" class="btn" onclick={add}>Add folder…</button>
+{#if folders.length}
+  <ul>
+    {#each folders as f (f)}
+      <li>
+        <Icon name="folder" size={18} />
+        <span class="path" title={f}>{f}</span>
+        <button type="button" class="btn icon" aria-label="Remove {f}" title="Remove" onclick={() => (folders = folders.filter((x) => x !== f))}>
+          <Icon name="close" size={16} /></button>
+      </li>
+    {/each}
+  </ul>
+{/if}
+<button type="button" class="btn quiet" onclick={add}><Icon name="plus" size={18} /> Add a folder…</button>
 
 <style>
-  .list { list-style: none; margin: 0 0 var(--s2); padding: 0; }
-  li { display: flex; align-items: center; gap: var(--s2); padding: var(--s1) 0 var(--s1) var(--s2);
-       border-bottom: 1px solid var(--line); }
-  li:first-child { border-top: 1px solid var(--line); }
-  svg { flex: none; width: 16px; height: 16px; fill: none; stroke: var(--amber); stroke-width: 1.3; }
+  ul { list-style: none; margin: 0 0 var(--s2); padding: 0; }
+  li { display: flex; align-items: center; gap: var(--s2); margin-bottom: var(--s1); padding-left: var(--s3); border-radius: 8px; background: var(--sunk); }
   .path { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-  .x { height: 30px; padding: 0 var(--s2); color: var(--dim); }
 </style>

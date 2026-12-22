@@ -188,3 +188,64 @@ def test_plain_review_server_has_no_app_actions(home):
     finally:
         server.shutdown()
         server.server_close()
+
+
+def test_stop_a_sort_and_it_stays_stopped(home):
+    for n in range(60):
+        make(home / "photos" / f"{n}.jpg", (255, n * 4, 0))
+    old = time.time() - 120
+    for p in (home / "photos").iterdir():
+        os.utime(p, (old, old))
+    shell = _shell()
+    slow = shell._classifier.classify
+    shell._classifier.classify = lambda ims: (time.sleep(0.2), slow(ims))[1]
+    shell.post("setup", {"sources": [str(home / "photos")], "library": str(home / "lib"), "watch": True})
+    while shell.job.done == 0 and shell.job.state == "running":
+        time.sleep(0.02)
+    shell.post("stop", {})
+    job = _wait(shell)
+    assert job.state == "done" and job.result["stopped"] and 0 < job.result["sorted"] < 60
+    time.sleep(1.0)  # the watcher doesn't carry on by itself
+    assert shell.app.summary()["total"] == job.result["sorted"] and not shell.state()["watching"]
+    shell.post("sort", {})
+    assert not _wait(shell).result["stopped"]
+    assert shell.app.summary()["total"] == 60
+    shell.stop_watching()
+
+
+def test_cloud_folders_are_recognised_and_never_suggested(home, monkeypatch):
+    from localsort.start import cloud_service
+
+    assert cloud_service("/home/me/OneDrive - Work/Pictures") == "OneDrive"
+    assert cloud_service("/home/me/Dropbox/a") == "Dropbox"
+    assert cloud_service("/home/me/Pictures") is None
+    user = home / "user"
+    (user / "OneDrive" / "Pictures").mkdir(parents=True)
+    monkeypatch.setattr(Path, "home", lambda: user)
+    monkeypatch.setenv("OneDrive", str(user / "OneDrive"))
+    shell = _shell()
+    d = shell.state()["defaults"]
+    assert d["photos"] == str(user / "OneDrive" / "Pictures")  # that's where they are
+    assert d["library"] == str(user / "LocalSort Library")  # but not where copies go
+    assert shell.post("check-folder", {"path": d["photos"]})["cloud"] == "OneDrive"
+    assert shell.post("check-folder", {"path": d["library"]})["cloud"] is None
+
+
+def test_no_default_photo_folder_when_there_is_none(home, monkeypatch):
+    monkeypatch.setattr(Path, "home", lambda: home / "nobody")
+    for v in ("OneDrive", "OneDriveConsumer"):
+        monkeypatch.delenv(v, raising=False)
+    assert _shell().state()["defaults"]["photos"] is None
+
+
+def test_look_settings_and_forgetting_faces(home):
+    (home / "photos").mkdir()
+    shell = _shell()
+    shell.post("setup", {"sources": [str(home / "photos")], "library": str(home / "lib"),
+                         "watch": False, "faces": True})
+    _wait(shell)
+    shell.post("settings", {"theme": "dark", "tile": 9999})
+    shell.post("settings", {"theme": "purple"})
+    assert read_settings()["theme"] == "dark" and read_settings()["tile"] == 480
+    assert shell.post("forget-faces", {}) == {"deleted": 0}
+    assert read_settings()["faces"] is False

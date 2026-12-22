@@ -1,124 +1,161 @@
 <script lang="ts">
-  import { app } from "../lib/state.svelte";
-  import type { View } from "../lib/types";
+  import Icon, { type IconName } from "./Icon.svelte";
+  import Tab from "./Tab.svelte";
+  import { batch } from "../lib/actions";
+  import { colorOf } from "../lib/colors";
   import { groupFolders, mainOf } from "../lib/folders";
   import { shell } from "../lib/shell.svelte";
+  import { app } from "../lib/state.svelte";
+  import type { View } from "../lib/types";
 
   const s = $derived(app.summary);
-  const reviewed = $derived(s && s.total ? (s.total - s.unreviewed) / s.total : 0);
   const groups = $derived.by(() => {
     if (!s) return [];
     return groupFolders(Object.entries(s.counts).filter(([name]) => name !== s.review_folder))
       .map((g) => ({ ...g, total: (g.own?.total ?? 0) + g.subs.reduce((n, x) => n + x.item.total, 0) }));
   });
   const fresh = $derived(new Set(s?.new_folders ?? []));
-  /** Main folders whose subfolders are showing. */
+  const unsure = $derived(s?.counts[s.review_folder]?.total ?? 0);
   let open = $state<Record<string, boolean>>({});
-  // Opening a folder (from anywhere) shows its main folder's subfolders.
+  // Going to a folder (from anywhere) shows its subfolders.
   $effect(() => {
     const v = app.view;
     if (v.kind === "folder") open[mainOf(v.name)] = true;
   });
-  function toggle(main: string) {
-    const v = app.view;
-    const here = v.kind === "folder" && v.name === main;
-    if (here) open[main] = !open[main];
-    else { open[main] = true; app.go({ kind: "folder", name: main }); }
-  }
-  const unsure = $derived(s?.counts[s.review_folder]);
 
-  function is(kind: View["kind"], name?: string) {
+  function current(view: View): "page" | undefined {
     const v = app.view;
-    if (v.kind !== kind) return kind === "people" && v.kind === "person";
-    return v.kind === "folder" ? v.name === name : true;
+    if (view.kind === "people" && v.kind === "person") return "page";
+    if (v.kind !== view.kind) return undefined;
+    return v.kind === "folder" && view.kind === "folder" && v.name !== view.name ? undefined : "page";
+  }
+
+  // ---- drop photos on a folder
+  let over = $state<string | null>(null);
+  const TYPE = "application/x-localsort";
+  function dragover(e: DragEvent, name: string) {
+    if (!e.dataTransfer?.types.includes(TYPE)) return;
+    e.preventDefault();
+    e.dataTransfer.dropEffect = "move";
+    over = name;
+  }
+  function drop(e: DragEvent, name: string) {
+    e.preventDefault();
+    over = null;
+    const ids = JSON.parse(e.dataTransfer?.getData(TYPE) || "[]") as number[];
+    if (name === "#trash") void batch("trash", ids);
+    else void batch("file", ids, name);
   }
 </script>
 
-{#snippet item(label: string, count: number | string | undefined, view: View, current: boolean)}
-  <button class="nav" aria-current={current ? "page" : undefined} onclick={() => app.go(view)}>
-    <span>{label}</span><span class="n">{count || ""}</span>
+{#snippet item(icon: IconName, label: string, count: number | undefined, view: View, dropTo?: string)}
+  <button class={["nav", { over: dropTo && over === dropTo }]} aria-current={current(view)} onclick={() => app.go(view)}
+          ondragover={dropTo ? (e) => dragover(e, dropTo) : undefined} ondragleave={() => (over = null)}
+          ondrop={dropTo ? (e) => drop(e, dropTo) : undefined}>
+    <Icon name={icon} /><span class="label">{label}</span><span class="n">{count || ""}</span>
   </button>
 {/snippet}
 
-<nav class="side" aria-label="Sections">
-  {@render item("To review", s?.unreviewed, { kind: "todo" }, is("todo"))}
-  {#if s && s.total}
-    <div class="meter" role="img" aria-label="{Math.round(reviewed * 100)}% reviewed">
-      <span style:width="{reviewed * 100}%"></span>
-    </div>
-  {/if}
+<nav class="side" aria-label="Sections" inert={app.viewing}>
+  <button class="brand" onclick={() => app.go({ kind: "home" })}>
+    <svg viewBox="0 0 34 30" width="34" height="30" aria-hidden="true">
+      <path class="a" d="M8 3h7l2 2.500h11V16H8Z" /><path class="b" d="M4.500 9h7l2 2.500h11V22h-20Z" /><path class="c" d="M1 15h7l2 2.500h14V28H1Z" />
+    </svg>
+    LocalSort
+  </button>
 
-  <p class="label">Library</p>
-  {@render item("All photos", s?.total, { kind: "all" }, is("all"))}
-  {#if unsure && unsure.total}
-    {@render item("Unsure", unsure.total, { kind: "folder", name: s!.review_folder }, is("folder", s!.review_folder))}
-  {/if}
-  {#each groups as g (g.main)}
-    {#if g.subs.length}
-      <button class="nav main" aria-current={is("folder", g.main) ? "page" : undefined}
-              aria-expanded={!!open[g.main]} onclick={() => toggle(g.main)}>
-        <span><svg class="chev" viewBox="0 0 10 10" aria-hidden="true"><path d="M3 2 L7 5 L3 8" /></svg>{g.main}</span>
-        <span class="n">{g.total || ""}</span>
-      </button>
-      {#if open[g.main]}
-        <div class="subs">
+  <div class="group">
+    {@render item("home", "Home", undefined, { kind: "home" })}
+    {@render item("check", "To check", s?.unreviewed, { kind: "todo" })}
+    {@render item("photos", "All photos", s?.total, { kind: "all" })}
+  </div>
+
+  <h2>Folders</h2>
+  <div class="group">
+    {#each groups as g (g.main)}
+      <div class="row">
+        <button class={["nav", { over: over === g.main }]} style:--c={colorOf(g.main)}
+                aria-current={current({ kind: "folder", name: g.main })}
+                onclick={() => app.go({ kind: "folder", name: g.main })}
+                ondragover={(e) => dragover(e, g.main)} ondragleave={() => (over = null)} ondrop={(e) => drop(e, g.main)}>
+          <Tab folder={g.main} size={20} /><span class="label">{g.main}</span>{#if fresh.has(g.main)}<em>new</em>{/if}<span class="n">{g.total}</span>
+        </button>
+        {#if g.subs.length}
+          <button class="more" aria-expanded={!!open[g.main]} aria-label="Subfolders of {g.main}" onclick={() => (open[g.main] = !open[g.main])}>
+            <Icon name="down" size={16} /></button>
+        {/if}
+      </div>
+      {#if open[g.main] && g.subs.length}
+        <div class="subs" style:--c={colorOf(g.main)}>
           {#each g.subs as x (x.name)}
-            <button class="nav" aria-current={is("folder", x.name) ? "page" : undefined}
-                    onclick={() => app.go({ kind: "folder", name: x.name })}>
-              <span>{x.sub}{#if fresh.has(x.name)} <em class="new" title="LocalSort made this folder for photos that fit no other">new</em>{/if}</span>
-              <span class="n">{x.item.total || ""}</span>
+            <button class={["nav", { over: over === x.name }]} aria-current={current({ kind: "folder", name: x.name })}
+                    onclick={() => app.go({ kind: "folder", name: x.name })}
+                    ondragover={(e) => dragover(e, x.name)} ondragleave={() => (over = null)} ondrop={(e) => drop(e, x.name)}>
+              <span class="label">{x.sub}</span>{#if fresh.has(x.name)}<i title="A new folder LocalSort made"><span class="sr">new</span></i>{/if}<span class="n">{x.item.total}</span>
             </button>
           {/each}
         </div>
       {/if}
-    {:else}
-      <button class="nav flat" aria-current={is("folder", g.main) ? "page" : undefined}
-              onclick={() => app.go({ kind: "folder", name: g.main })}>
-        <span>{g.main}{#if fresh.has(g.main)} <em class="new" title="LocalSort made this folder for photos that fit no other">new</em>{/if}</span>
-        <span class="n">{g.total || ""}</span>
+    {/each}
+    {#if unsure && s}
+      <button class="nav" aria-current={current({ kind: "folder", name: s.review_folder })}
+              onclick={() => app.go({ kind: "folder", name: s.review_folder })}>
+        <Tab folder={s.review_folder} size={20} /><span class="label">Unsure</span><span class="n">{unsure}</span>
       </button>
     {/if}
-  {/each}
+  </div>
 
-  <p class="label">Tidy up</p>
-  {@render item("Duplicates", s?.duplicates.groups, { kind: "duplicates" }, is("duplicates"))}
-  {@render item("Blurry", s?.blurry, { kind: "blurry" }, is("blurry"))}
-  {@render item("Trash", s?.trash.count, { kind: "trash" }, is("trash"))}
+  <h2>Tidy up</h2>
+  <div class="group">
+    {@render item("copies", "Duplicates", s?.duplicates.groups, { kind: "duplicates" })}
+    {@render item("blur", "Blurry", s?.blurry, { kind: "blurry" })}
+    {@render item("trash", "Trash", s?.trash.count, { kind: "trash" }, "#trash")}
+  </div>
 
-  <p class="label">Private</p>
-  {@render item("Faces", s?.people, { kind: "people" }, is("people"))}
-  {@render item("Locked folder", s?.locked.count, { kind: "locked" }, is("locked"))}
-  {#if shell.on}
-    <p class="label">LocalSort</p>
-    {@render item("Settings", "", { kind: "settings" }, is("settings"))}
-  {/if}
+  <h2>Private</h2>
+  <div class="group">
+    {@render item("people", "Faces", s?.people, { kind: "people" })}
+    {@render item("lock", "Locked folder", s?.locked.count, { kind: "locked" })}
+  </div>
+
+  <div class="end">
+    {#if shell.on}{@render item("settings", "Settings", undefined, { kind: "settings" })}{/if}
+    <p class="offline"><Icon name="offline" size={18} /> Offline. Your photos stay on this computer.</p>
+  </div>
 </nav>
 
 <style>
-  .side { padding: var(--s4) var(--s3) var(--s6); border-right: 1px solid var(--line); }
-  .label { margin: var(--s5) var(--s2) var(--s1); color: var(--dim); font-size: var(--t-sm); font-weight: 500; }
-  .nav {
-    display: flex; justify-content: space-between; align-items: baseline; width: 100%;
-    padding: 6px var(--s2); border: 0; border-radius: 5px; background: none; text-align: left;
-  }
-  .nav:hover { background: var(--raised); }
-  .nav[aria-current="page"] { background: var(--raised); box-shadow: inset 3px 0 0 var(--amber); }
-  .side > .nav:first-child { font-weight: 650; }
-  .n { color: var(--dim); font-size: var(--t-sm); }
-  .chev { width: 10px; height: 10px; margin-right: 6px; fill: none; stroke: var(--dim); stroke-width: 1.5;
-    transition: transform 0.15s; vertical-align: -1px; }
-  .flat { padding-left: calc(var(--s2) + 16px); }
-  .main[aria-expanded="true"] .chev { transform: rotate(90deg); }
-  .subs { margin-left: 16px; border-left: 1px solid var(--line); padding-left: 2px; }
-  .subs .nav { padding-top: 4px; padding-bottom: 4px; font-size: var(--t-sm); }
-  .new { font-style: normal; font-size: 11px; color: var(--amber); margin-left: 4px; }
-  .meter { height: 3px; margin: var(--s1) var(--s2) 0; background: var(--line); border-radius: 2px; overflow: hidden; }
-  .meter span { display: block; height: 100%; background: var(--amber); transition: width 0.4s; }
-  @media (max-width: 720px) {
-    .side { display: flex; gap: 2px; overflow-x: auto; padding: var(--s2); border-right: 0; border-bottom: 1px solid var(--line); }
-    .label, .meter, .chev { display: none; }
-    .flat { padding-left: var(--s2); }
-    .subs { display: contents; }
-    .nav { width: auto; white-space: nowrap; gap: var(--s2); }
+  .side { display: flex; flex-direction: column; height: 100vh; padding: var(--s4) var(--s3) var(--s3); overflow-y: auto; scrollbar-width: thin; }
+  .brand { display: flex; align-items: center; gap: var(--s3); margin: 0 0 var(--s4); padding: var(--s1) var(--s2); border: 0; border-radius: 8px;
+           background: none; font-size: 1.375rem; font-weight: 700; letter-spacing: -0.02em; }
+  .brand .a { fill: #2b7a39; } .brand .b { fill: #0b70b0; } .brand .c { fill: #c2385a; }
+  .brand path { stroke: var(--ground); stroke-width: 1.5; }
+  h2 { margin: var(--s5) var(--s2) var(--s1); color: var(--dim); font-size: var(--t-sm); font-weight: 600; letter-spacing: 0; }
+  .group { display: flex; flex-direction: column; gap: 1px; }
+  .nav { display: flex; align-items: center; gap: var(--s3); width: 100%; min-width: 0; min-height: 36px; padding: 4px var(--s2);
+         border: 0; border-radius: 8px; background: none; text-align: left; }
+  .nav:hover { background: var(--press); }
+  .nav[aria-current="page"] { background: var(--sheet); font-weight: 700; }
+  .nav.over { background: var(--c, var(--danger)); color: #fff; }
+  .nav.over :global(svg) { color: #fff !important; }
+  .nav.over .n { color: #fff; }
+  .label { flex: 0 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .n { margin-left: auto; color: var(--dim); font-size: var(--t-sm); font-weight: 400; font-variant-numeric: tabular-nums; }
+  em { flex: none; margin-left: -4px; padding: 0 6px; border-radius: 4px; background: #ffe27a; color: #14181b; font-size: 0.75rem; font-style: normal; font-weight: 600; }
+  .row { display: flex; align-items: center; }
+  .more { display: grid; place-items: center; width: 28px; height: 36px; padding: 0; border: 0; border-radius: 8px; background: none; color: var(--dim); }
+  .more:hover { background: var(--press); }
+  .more :global(svg) { transition: transform 0.15s; }
+  .more[aria-expanded="false"] :global(svg) { transform: rotate(-90deg); }
+  .subs i { flex: none; width: 8px; height: 8px; border-radius: 50%; background: #e0a800; }
+  .subs { margin: 0 28px 4px 17px; padding-left: 13px; border-left: 3px solid var(--c); border-radius: 2px; }
+  .subs .nav { gap: var(--s2); min-height: 31px; font-size: 0.9375rem; }
+  .end { margin-top: auto; padding-top: var(--s5); }
+  .offline { display: flex; gap: var(--s2); margin: var(--s2) 0 0; padding: var(--s2); color: var(--dim); font-size: var(--t-sm); line-height: 1.3; }
+  @media (max-width: 860px) {
+    .side { flex-direction: row; align-items: center; height: auto; padding: var(--s2); overflow-x: auto; }
+    .brand { margin: 0; } h2, .more, .subs, .offline { display: none; }
+    .group { flex-direction: row; } .end { margin: 0; padding: 0; }
+    .nav { width: auto; white-space: nowrap; }
   }
 </style>

@@ -250,3 +250,37 @@ def test_cli_setup_lock_list_unlock(tmp_path, monkeypatch, capsys):
         from localsort import privacy
 
         privacy.disable_offline_mode()
+
+
+def test_background_refresh_does_not_keep_the_locked_folder_open(server, monkeypatch):
+    """The screen asks for a summary every few seconds; that isn't you using it."""
+    import time
+
+    app, port, token, ids = server
+    pid = ids["passport_scan.png"]
+    req(port, "POST", f"/{token}/api/images/{pid}/lock", {}, H)
+    req(port, "POST", f"/{token}/api/vault/unlock", {"passphrase": PASS}, H)
+    summary = lambda: json.loads(req(port, "GET", f"/{token}/api/summary")[2])["locked"]["open"]
+    app._vault_used = used = time.time() - 300
+    assert summary() is True and app._vault_used == used
+    req(port, "GET", f"/{token}/thumb/{pid}")  # looking at a photo is using it
+    assert app._vault_used > used
+    app._vault_used = time.time() - 601
+    assert summary() is False
+    assert req(port, "GET", f"/{token}/thumb/{pid}")[0] == 403
+
+
+def test_change_passphrase_on_screen(server, library, monkeypatch):
+    app, port, token, _ = server
+    recovery = library[5]
+    url = f"/{token}/api/vault/passphrase"
+    monkeypatch.setattr("time.sleep", lambda s: None)
+    assert req(port, "POST", url, {"new": "another long phrase", "passphrase": "wrong wrong"}, H)[0] == 400
+    assert req(port, "POST", url, {"new": "another long phrase"}, H)[0] == 400
+    assert req(port, "POST", url, {"new": "short", "passphrase": PASS}, H)[0] == 400
+    app.unlock_vault(PASS)  # still the old one
+    assert req(port, "POST", url, {"new": "another long phrase", "recovery_key": recovery}, H)[0] == 200
+    assert not app.vault_status()["open"]  # closed: open it with the new one
+    with pytest.raises(VaultError):
+        app.unlock_vault(PASS)
+    app.unlock_vault("another long phrase")

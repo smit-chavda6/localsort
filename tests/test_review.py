@@ -212,3 +212,57 @@ def test_folder_you_make_is_kept_for_later_sorts(sorted_dest):
     assert Index(sorted_dest).new_folders() == []  # yours, not LocalSort's
     summary = app.summary()
     assert "Food/Pizza nights" in summary["categories"] and summary["new_folders"] == []
+
+
+def test_many_photos_at_once(sorted_dest):
+    by_name, _ = ids(sorted_dest)
+    pizza, blurry = by_name["pizza.jpg"], by_name["blurry.jpg"]
+    app = ReviewApp(sorted_dest, ["Food", "People", "Travel"])
+    # Confirming leaves unsure photos alone and says why; the others still go through.
+    r = app.batch({"action": "file", "ids": [blurry, pizza, 999]})
+    assert r["done"] == [pizza] and [f["id"] for f in r["failed"]] == [blurry, 999]
+    assert app.index.get(pizza)["reviewed"]
+    app.batch({"action": "undo", "items": r["before"]})
+    assert not app.index.get(pizza)["reviewed"]
+    # Move both, then put both back exactly.
+    r = app.batch({"action": "file", "ids": [pizza, blurry], "category": "Travel/Road trips"})
+    assert (sorted_dest / "Travel" / "Road trips" / "2023" / "pizza.jpg").is_file()
+    assert "Travel/Road trips" in app.index.folders()
+    app.batch({"action": "undo", "items": r["before"]})
+    assert app.index.get(pizza)["category"] == "Food" and app.index.get(blurry)["category"] == REVIEW_FOLDER
+    app.batch({"action": "trash", "ids": [pizza, blurry]})
+    assert app.summary()["trash"]["count"] == 2
+    app.batch({"action": "restore", "ids": [pizza, blurry]})
+    assert app.summary()["total"] == 2
+    for bad in ({"action": "delete", "ids": [pizza]}, {"action": "file", "ids": []},
+                {"action": "file", "ids": ["1"]}, {"action": "file", "ids": [True]},
+                {"action": "file", "ids": [pizza], "category": 3}):
+        with pytest.raises(ValueError):
+            app.batch(bad)
+
+
+def test_home_screen_never_shows_private_photos(tmp_path):
+    rng = np.random.default_rng(0)
+
+    class ByName:
+        def classify(self, images):
+            from pathlib import Path
+
+            return [Prediction(c, 0.9, {c: 0.9}) for c in
+                    (Path(im.filename).stem.split("-")[0].replace("_", "/") for im in images)]
+
+    src = tmp_path / "in"
+    src.mkdir()
+    for name in ("Documents_IDs-1", "Screenshots_Chats-1", "Travel_Beaches-1", "Travel_Cities-1",
+                 "Travel_Cities-2", "Travel_Cities-3"):
+        Image.fromarray(rng.integers(0, 255, (64, 64, 3), dtype=np.uint8)).save(src / f"{name}.png")
+    dest = tmp_path / "out"
+    sort_images(src, dest, ByName(), SortOptions(ocr=False))
+    app = ReviewApp(dest, [])
+    got = {f["name"]: f for f in app.library()["folders"]}
+    assert got["Documents"]["covers"] == [] and got["Screenshots"]["covers"] == []
+    assert got["Documents"]["total"] == 1
+    travel = got["Travel"]
+    assert travel["total"] == 4 and travel["subs"][0] == {"name": "Cities", "total": 3}
+    cats = [app.index.get(i)["category"] for i in travel["covers"]]
+    assert len(cats) == 3 and set(cats[:2]) == {"Travel/Beaches", "Travel/Cities"}  # variety first

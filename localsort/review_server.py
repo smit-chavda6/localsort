@@ -19,17 +19,16 @@ import re
 import secrets
 import threading
 import webbrowser
-from collections import OrderedDict
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from importlib import resources
 from pathlib import Path
 from urllib.parse import parse_qs, urlparse
 
-from PIL import Image, ImageOps
+from PIL import Image
 
 from .duplicates import DEFAULT_SIMILARITY, find_groups, reclaimable_bytes
 from .organizer import (
-    REVIEW_FOLDER, Index, _is_within, lock_image, locked_items, mark_sharp, restore_image,
+    REVIEW_FOLDER, Index, _is_within, is_sensitive, lock_image, locked_items, mark_sharp, restore_image,
     review_image, trash_image, unlock_image,
 )
 from .ocr import OCR_CATEGORIES, get_reader, snippet
@@ -37,6 +36,7 @@ from .picture_search import PictureSearch
 from .quality import DEFAULT_BLUR_THRESHOLD
 from .vault import Vault, VaultError
 from . import faces as face_data
+from . import display
 from . import export as exporter
 
 AUTO_LOCK_SECONDS = 600  # the locked folder closes again after 10 idle minutes
@@ -58,7 +58,6 @@ SECURITY_HEADERS = {
     "Cross-Origin-Resource-Policy": "same-origin",
     "Cache-Control": "no-store",
 }
-THUMB_SIZE = 480
 CSRF_HEADER = "X-LocalSort"
 
 
@@ -78,7 +77,7 @@ class ReviewApp:
         self.token = secrets.token_urlsafe(24)
         self.lock = threading.Lock()  # SQLite connection + file moves, one at a time
         self.index = Index(self.dest)
-        self._thumbs: OrderedDict[int, bytes] = OrderedDict()
+        self._thumbs = display.Cache()
         self.similarity = similarity
         self.blur_threshold = blur_threshold
         self._groups: list[dict] | None = None  # duplicate groups, cached until a change
@@ -87,7 +86,7 @@ class ReviewApp:
         self.vault = Vault(self.dest)
         self._open_vault = None  # OpenVault while unlocked; private key in memory only
         self._vault_used = 0.0
-        self._locked_thumbs: dict[int, bytes] = {}
+        self._locked_thumbs = display.Cache()  # emptied when the folder closes
 
     def _changed(self) -> None:
         """Call (holding the lock) after any change to the library."""
@@ -96,13 +95,16 @@ class ReviewApp:
             self.pictures.invalidate()
 
     # --- locked folder -------------------------------------------------------
-    def _opened(self):
-        """(Holding the lock.) The unlocked vault, or None. Re-locks when idle."""
+    def _opened(self, used: bool = True):
+        """(Holding the lock.) The unlocked vault, or None. Re-locks when idle.
+
+        `used=False` for the screen's own background checks: only what you do
+        counts as using the locked folder, or it would never close by itself."""
         import time
 
         if self._open_vault is not None and time.time() - self._vault_used > AUTO_LOCK_SECONDS:
             self._close_vault()
-        if self._open_vault is not None:
+        if used and self._open_vault is not None:
             self._vault_used = time.time()
         return self._open_vault
 
@@ -112,7 +114,7 @@ class ReviewApp:
 
     def vault_status(self) -> dict:
         with self.lock:
-            opened = self._opened() is not None
+            opened = self._opened(used=False) is not None
             count = len(locked_items(self.index))
         return {"set_up": self.vault.exists(), "open": opened, "count": count,
                 "auto_lock_minutes": AUTO_LOCK_SECONDS // 60}
@@ -127,6 +129,20 @@ class ReviewApp:
             raise
         with self.lock:
             self._open_vault, self._vault_used = opened, time.time()
+
+    def change_passphrase(self, body: dict) -> None:
+        """New passphrase, proving it's you with the old one or the recovery key."""
+        import time
+
+        new, old, recovery = (body.get(k) for k in ("new", "passphrase", "recovery_key"))
+        if not isinstance(new, str) or not (isinstance(old, str) or isinstance(recovery, str)):
+            raise ValueError("Enter the current passphrase or the recovery key, and a new passphrase.")
+        try:
+            self.vault.change_passphrase(new, passphrase=old, recovery_key=recovery or None)
+        except VaultError:
+            time.sleep(1.0)
+            raise
+        self.lock_vault()
 
     def lock_vault(self) -> None:
         with self.lock:
@@ -172,10 +188,9 @@ class ReviewApp:
 
     def lock_photo(self, image_id: int) -> list[str]:
         if not self.vault.exists():
-            raise ValueError("Set up the locked folder first: localsort lock-setup")
+            raise ValueError("Set up the locked folder first.")
         with self.lock:
             res = lock_image(self.dest, self.index, image_id, self.vault)
-            self._thumbs.pop(image_id, None)
             self._changed()
         return [str(Path(p).relative_to(self.dest)) if _is_within(Path(p), self.dest) else str(p)
                 for p in res["still_unlocked"]]
@@ -186,7 +201,6 @@ class ReviewApp:
             if opened is None:
                 raise PermissionError("The locked folder is closed.")
             item = unlock_image(self.dest, self.index, image_id, opened)
-            self._locked_thumbs.pop(image_id, None)
             self._changed()
         return self._public(item)
 
@@ -235,6 +249,10 @@ class ReviewApp:
         with self.lock:
             face_data.not_this_person(self.index, face_id)
 
+    def forget_faces(self) -> int:
+        with self.lock:
+            return face_data.forget_all(self.index)
+
     def face_crop(self, face_id: int) -> bytes | None:
         with self.lock:
             face_data.ensure_tables(self.index.db)
@@ -245,16 +263,7 @@ class ReviewApp:
         path = self.image_path(image_id)
         if path is None:
             return None
-        with Image.open(path) as im:
-            im = ImageOps.exif_transpose(im).convert("RGB")
-            W, H = im.size
-            cx, cy, side = (x + w / 2) * W, (y + h / 2) * H, max(w * W, h * H) * 1.6
-            crop = im.crop((int(max(0, cx - side / 2)), int(max(0, cy - side / 2)),
-                            int(min(W, cx + side / 2)), int(min(H, cy + side / 2))))
-            crop.thumbnail((220, 220))
-            buf = io.BytesIO()
-            crop.save(buf, "JPEG", quality=85)  # made in memory, never saved
-        return buf.getvalue()
+        return display.face(path, (x, y, w, h))
 
     # --- export -------------------------------------------------------------------
     def export_items(self, query: dict) -> tuple[list[dict], str, bool]:
@@ -334,6 +343,95 @@ class ReviewApp:
             face_data.ensure_tables(self.index.db)
             return len(face_data.list_people(self.index))
 
+    def library(self) -> dict:
+        """The home screen: each main folder, its subfolders and a few cover photos.
+
+        Private folders (Documents, Screenshots, the unsure pile) get no covers,
+        so opening LocalSort never puts a passport on the screen."""
+        with self.lock:
+            self._sync()
+            rows = self.index.db.execute(
+                "SELECT id, category, confidence, reviewed, sharpness, blur_ok, width, height"
+                " FROM images WHERE action IN ('copied','moved')").fetchall()
+        folders: dict[str, dict] = {}
+        for image_id, cat, conf, reviewed, sharp, blur_ok, w, h in rows:
+            main, _, sub = cat.partition("/")
+            f = folders.setdefault(main, {"name": main, "total": 0, "unreviewed": 0,
+                                          "subs": {}, "best": []})
+            f["total"] += 1
+            f["unreviewed"] += not reviewed
+            if sub:
+                f["subs"][sub] = f["subs"].get(sub, 0) + 1
+            if main == REVIEW_FOLDER or is_sensitive(main) or main in OCR_CATEGORIES:
+                continue
+            if sharp is not None and sharp < self.blur_threshold and not blur_ok:
+                continue
+            big = min(w or 0, h or 0) >= 600
+            f["best"].append(((big, bool(reviewed), conf or 0.0), sub, image_id))
+        out = []
+        for f in folders.values():
+            covers, seen = [], set()
+            ranked = sorted(f.pop("best"), reverse=True)
+            for fresh_sub in (True, False):  # variety first: one from each subfolder
+                for _, sub, image_id in ranked:
+                    if len(covers) < 3 and image_id not in covers and (sub not in seen) == fresh_sub:
+                        covers.append(image_id)
+                        seen.add(sub)
+            subs = sorted(f.pop("subs").items(), key=lambda kv: (-kv[1], kv[0]))
+            out.append({**f, "covers": covers, "subs": [{"name": k, "total": n} for k, n in subs]})
+        out.sort(key=lambda f: (f["name"] == REVIEW_FOLDER, -f["total"], f["name"]))
+        return {"folders": out}
+
+    BATCH_ACTIONS = ("file", "trash", "restore", "sharp", "lock", "undo")
+
+    def batch(self, body: dict) -> dict:
+        """Do one thing to many photos. One that fails doesn't stop the others.
+
+        file {category?}: keep where they are, or move them. The answer's
+        `before` puts them back with undo {items}."""
+        action, category = body.get("action"), body.get("category")
+        if action not in self.BATCH_ACTIONS or not (category is None or isinstance(category, str)):
+            raise ValueError("unknown action")
+        items = body.get("items") if action == "undo" else [{"id": i} for i in body.get("ids") or []]
+        if not isinstance(items, list) or not items or not all(
+                isinstance(i, dict) and type(i.get("id")) is int for i in items):
+            raise ValueError("Choose some photos first.")
+        done, failed, before, unread = [], [], [], []
+        for it in items:
+            image_id = it["id"]
+            try:
+                with self.lock:
+                    old = self.index.get(image_id)
+                if old is None:
+                    raise FileNotFoundError("This photo is no longer in the library.")
+                if action == "file":
+                    if category is None and old["category"] == REVIEW_FOLDER:
+                        raise ValueError("Choose a folder for it first.")
+                    new = self.review(image_id, category, read_text=False)
+                    before.append({"id": image_id, "category": old["category"],
+                                   "reviewed": old["reviewed"], "corrected_from": old["corrected_from"]})
+                    if not old["ocr_done"] and new["category"] in OCR_CATEGORIES:
+                        unread.append(image_id)
+                elif action == "undo":
+                    self.undo_review(image_id, it)
+                elif action == "lock":
+                    self.lock_photo(image_id)
+                else:
+                    self.act(image_id, action)
+                done.append(image_id)
+            except Exception as e:
+                failed.append({"id": image_id, "error": str(e) or "Something went wrong."})
+        if unread:
+            threading.Thread(target=self._read_later, args=(unread,), daemon=True).start()
+        return {"done": done, "failed": failed, "before": before}
+
+    def _read_later(self, ids: list[int]) -> None:
+        for image_id in ids:
+            with self.lock:
+                item = self.index.get(image_id)
+                if item:
+                    self._read_text_if_needed(item)
+
     def duplicates(self) -> list[dict]:
         with self.lock:
             self._sync()
@@ -364,7 +462,6 @@ class ReviewApp:
                 item = mark_sharp(self.index, image_id)
             else:
                 raise ValueError("unknown action")
-            self._thumbs.pop(image_id, None)
             self._changed()
         return self._public(item)
 
@@ -378,7 +475,6 @@ class ReviewApp:
             try:
                 for image_id in remove:
                     trash_image(self.dest, self.index, image_id)
-                    self._thumbs.pop(image_id, None)
                 if len(keep) > 1:
                     self.index.mark_not_duplicates(keep)
             finally:
@@ -491,7 +587,7 @@ class ReviewApp:
         except Exception:
             pass  # searchable text is a bonus; never block a review on it
 
-    def review(self, image_id: int, category: str | None) -> dict:
+    def review(self, image_id: int, category: str | None, read_text: bool = True) -> dict:
         with self.lock:
             item = self.index.get(image_id)
             if item is None:
@@ -510,9 +606,9 @@ class ReviewApp:
                 # A folder you made: later sorts file matching photos there too.
                 self.index.add_folder(name, [name.split("/")[-1].lower()], "yours")
                 self.index.commit()
-            self._read_text_if_needed(updated)
-            updated = self.index.get(image_id)
-            self._thumbs.pop(image_id, None)
+            if read_text:
+                self._read_text_if_needed(updated)
+                updated = self.index.get(image_id)
             self._changed()
         if category and category not in self.categories:
             self.categories.append(category)
@@ -528,7 +624,6 @@ class ReviewApp:
         with self.lock:
             item = undo_review(self.dest, self.index, image_id, category,
                                bool(before.get("reviewed")), corrected)
-            self._thumbs.pop(image_id, None)
             self._changed()
         return self._public(item)
 
@@ -541,38 +636,30 @@ class ReviewApp:
         # Only ever serve files inside the destination folder.
         return p if p.is_file() and _is_within(p, self.dest) else None
 
-    def thumbnail(self, image_id: int) -> bytes | None:
+    def thumbnail(self, image_id: int, size: int | None = None) -> bytes | None:
+        side = display.snap(size)
         if self.is_locked(image_id):
+            key = (image_id, side)
             with self.lock:
-                if self._opened() is not None and image_id in self._locked_thumbs:
-                    return self._locked_thumbs[image_id]
+                if self._opened() is not None and (hit := self._locked_thumbs.get(key)):
+                    return hit
             got = self.locked_bytes(image_id)
             if got is None:
                 raise PermissionError("The locked folder is closed.")
-            with Image.open(io.BytesIO(got[1])) as im:
-                im = ImageOps.exif_transpose(im)
-                im.thumbnail((THUMB_SIZE, THUMB_SIZE))
-                buf = io.BytesIO()
-                im.convert("RGB").save(buf, "JPEG", quality=82)
+            data = display.thumbnail(io.BytesIO(got[1]), side)
             with self.lock:
                 if self._opened() is not None:
-                    self._locked_thumbs[image_id] = buf.getvalue()  # memory only
-            return buf.getvalue()
-        if image_id in self._thumbs:
-            self._thumbs.move_to_end(image_id)
-            return self._thumbs[image_id]
+                    self._locked_thumbs.put(key, data)  # memory only
+            return data
         p = self.image_path(image_id)
         if p is None:
             return None
-        with Image.open(p) as im:
-            im = ImageOps.exif_transpose(im)
-            im.thumbnail((THUMB_SIZE, THUMB_SIZE))
-            buf = io.BytesIO()
-            im.convert("RGB").save(buf, "JPEG", quality=82)
-        data = buf.getvalue()  # kept in memory only; no thumbnail files are written
-        self._thumbs[image_id] = data
-        while len(self._thumbs) > 300:
-            self._thumbs.popitem(last=False)
+        st = p.stat()  # a photo edited in another program gets a new thumbnail
+        key = (image_id, side, st.st_mtime_ns, st.st_size)
+        data = self._thumbs.get(key)
+        if data is None:
+            data = display.thumbnail(p, side)
+            self._thumbs.put(key, data)
         return data
 
 
@@ -656,6 +743,8 @@ def make_handler(app: ReviewApp, port_ref: dict, control=None):
                     return self._json(200, control.get(rest[8:], query))
                 if rest == "api/summary":
                     return self._json(200, app.summary())
+                if rest == "api/library":
+                    return self._json(200, app.library())
                 if rest == "api/search":
                     q = (query.get("q") or [""])[0][:200]
                     return self._json(200, {"query": q, **app.search(q)})
@@ -696,7 +785,8 @@ def make_handler(app: ReviewApp, port_ref: dict, control=None):
                     if not raw_id.isdigit():
                         return self._error(404, "not found")
                     if kind == "thumb":
-                        data = app.thumbnail(int(raw_id))
+                        size = (query.get("s") or [""])[0]
+                        data = app.thumbnail(int(raw_id), int(size) if size.isdigit() else None)
                         if data is None:
                             return self._error(404, "image missing")
                         return self._send(200, data, "image/jpeg")
@@ -709,12 +799,8 @@ def make_handler(app: ReviewApp, port_ref: dict, control=None):
                         src = app.image_path(int(raw_id))
                         if src is None:
                             return self._error(404, "image missing")
-                    with Image.open(src) as im:  # re-encode so any format displays
-                        im = ImageOps.exif_transpose(im)
-                        im.thumbnail((2400, 2400))
-                        buf = io.BytesIO()
-                        im.convert("RGB").save(buf, "JPEG", quality=90)
-                    return self._send(200, buf.getvalue(), "image/jpeg")
+                    data, ctype = display.picture(src, full=(query.get("full") or [""])[0] == "1")
+                    return self._send(200, data, ctype)
                 return self._error(404, "not found")
             except NoLibrary as e:
                 return self._error(409, str(e))
@@ -741,7 +827,7 @@ def make_handler(app: ReviewApp, port_ref: dict, control=None):
             ):
                 return self._error(403, "bad origin")
             try:
-                length = min(int(self.headers.get("Content-Length") or 0), 100_000)
+                length = min(int(self.headers.get("Content-Length") or 0), 4_000_000)
                 body = json.loads(self.rfile.read(length) or b"{}")
                 if not isinstance(body, dict):
                     return self._error(400, "bad request")
@@ -766,7 +852,16 @@ def make_handler(app: ReviewApp, port_ref: dict, control=None):
                         and parts[3] == "not-this-person"):
                     app.not_this_person(int(parts[2]))
                     return self._json(200, {"ok": True})
-                # api/vault/unlock {passphrase} | api/vault/lock
+                # api/batch {action, ids, category?} | {action: "undo", items}
+                if rest == "api/batch":
+                    res = app.batch(body)
+                    return self._json(200, {**res, "summary": app.summary()})
+                if rest == "api/faces/forget":
+                    return self._json(200, {"deleted": app.forget_faces(), "summary": app.summary()})
+                # api/vault/unlock {passphrase} | passphrase {new, passphrase|recovery_key} | lock
+                if rest == "api/vault/passphrase":
+                    app.change_passphrase(body)
+                    return self._json(200, {"summary": app.summary()})
                 if rest == "api/vault/unlock":
                     pw = body.get("passphrase")
                     if not isinstance(pw, str) or not pw:

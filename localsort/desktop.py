@@ -36,6 +36,8 @@ DEFAULT_SETTINGS = {
     "new_folders": True,   # create folders for photos that fit none
     "faces": False,        # group faces (opt-in)
     "watch": True,         # sort new photos as they arrive while the app is open
+    "theme": "system",     # system | light | dark
+    "tile": 220,           # height of the photos in a grid
 }
 
 
@@ -72,7 +74,12 @@ def default_photos_folder() -> str:
 
 
 def default_library_folder() -> str:
-    return str(Path(default_photos_folder()) / "LocalSort Library")
+    from .start import cloud_service
+
+    photos = Path(default_photos_folder())
+    # Never suggest a folder that a sync program uploads.
+    base = Path.home() if cloud_service(photos) else photos
+    return str(base / "LocalSort Library")
 
 
 def check_folders(sources: list[str], library: str) -> tuple[list[Path], Path]:
@@ -120,6 +127,8 @@ class Job:
         self.done = 0
         self.total = 0
         self.detail = ""
+        self.folder = ""  # where the last photo went
+        self.stopping = False
         self.unit = "photos"  # what done/total count: photos | bytes
         self.result: dict = {}
         self.error: str | None = None
@@ -128,7 +137,8 @@ class Job:
     def public(self) -> dict:
         return {"id": self.id, "kind": self.kind, "title": self.title, "state": self.state,
                 "step": self.step, "done": self.done, "total": self.total, "unit": self.unit,
-                "detail": self.detail, "result": self.result, "error": self.error}
+                "detail": self.detail, "folder": self.folder, "stopping": self.stopping,
+                "result": self.result, "error": self.error}
 
 
 # --- native window helpers -----------------------------------------------------
@@ -207,6 +217,7 @@ class Shell:
         self._clip = None
         self._watch_stop: threading.Event | None = None
         self._watch_thread: threading.Thread | None = None
+        self.watch_paused = False  # after you stop a sort, until you start one again
         self.watch_note = ""  # last thing the watcher did, for the settings screen
         if self.settings["library"] and self._library_ready(Path(self.settings["library"])):
             try:
@@ -227,7 +238,9 @@ class Shell:
     def state(self) -> dict:
         from .faces import models_installed
         from .ocr import available
+        from .start import cloud_service
 
+        photos = default_photos_folder()
         return {
             "app": True,
             "pickers": self.native.pickers,
@@ -236,10 +249,12 @@ class Shell:
             "ocr_ready": available(),
             "library": str(self.app.dest) if self.app else None,
             "settings": self.settings,
-            "watching": bool(self._watch_thread and self._watch_thread.is_alive()),
+            "watching": bool(self._watch_thread and self._watch_thread.is_alive()
+                             and not self.watch_paused),
+            "library_cloud": cloud_service(self.app.dest) if self.app else None,
             "watch_note": self.watch_note,
             "job": self.job.public() if self.job else None,
-            "defaults": {"photos": default_photos_folder(), "library": default_library_folder()},
+            "defaults": {"photos": photos if Path(photos).is_dir() else None, "library": default_library_folder()},
         }
 
     # --- library ------------------------------------------------------------
@@ -295,6 +310,7 @@ class Shell:
         with self._job_lock:
             if self.job and self.job.state == "running":
                 raise ValueError(f"Please wait: {self.job.title.lower()} is still running.")
+            self.watch_paused = False
             job = self.job = Job(kind, title)
 
         def run():
@@ -375,6 +391,7 @@ class Shell:
         def progress(r):
             job.done += 1
             job.detail = r.source.name
+            job.folder = r.category if r.action in ("copied", "moved") else ""
             if r.action in ("copied", "moved"):
                 counts["sorted"] += 1
                 if r.category == "_Review":
@@ -388,11 +405,12 @@ class Shell:
 
         with self._sort_lock:
             w = Watcher(sources, self.app.dest, classifier, self._options(), settle=0.0, log=lambda m: None)
-            w.scan_once(progress, found)
-            if w._pending:  # photos still arriving: one more look
+            stop = lambda: job.stopping  # noqa: E731
+            w.scan_once(progress, found, stop)
+            if w._pending and not job.stopping:  # photos still arriving: one more look
                 time.sleep(1.5)
-                w.scan_once(progress, found)
-        engine = self._face_engine()
+                w.scan_once(progress, found, stop)
+        engine = None if job.stopping else self._face_engine()
         if engine is not None:
             from .faces import scan
             from .organizer import Index
@@ -402,10 +420,10 @@ class Shell:
             def face_progress(n, total):
                 job.done, job.total = n, total
 
-            scan(Index(self.app.dest), engine, face_progress)
+            scan(Index(self.app.dest), engine, face_progress, lambda: job.stopping)
         job.step = "Done"
         job.detail = ""
-        job.result = {**counts, "new_folders": sorted(new_folders), "missing": missing}
+        job.result = {**counts, "stopped": job.stopping, "new_folders": sorted(new_folders), "missing": missing}
 
     # --- watching -------------------------------------------------------------
     def restart_watching(self) -> None:
@@ -431,6 +449,8 @@ class Shell:
         while not stop.wait(WATCH_INTERVAL):
             if self.job and self.job.state == "running":
                 continue  # a sort is running; it covers the same folders
+            if self.watch_paused:
+                continue  # you stopped a sort; don't start it again behind your back
             try:
                 sources = [Path(s) for s in self.settings["sources"] if Path(s).is_dir()]
                 if not sources or self.app is None:
@@ -440,14 +460,50 @@ class Shell:
                     watcher = Watcher(sources, self.app.dest, self.classifier(), self._options(),
                                       face_engine=self._face_engine(), log=lambda m: None)
                 watcher.opts = self._options()
-                with self._sort_lock:
-                    results = watcher.scan_once()
+                results = self._watch_once(watcher)
                 added = sum(r.action in ("copied", "moved") for r in results)
                 if added:
                     self.watch_note = f"{time.strftime('%H:%M')}: sorted {added} new photo(s)."
                     self._changed()
             except Exception as e:  # keep watching
                 self.watch_note = f"{time.strftime('%H:%M')}: problem while checking: {e}"
+
+    def _watch_once(self, watcher) -> list:
+        """One check of the folders. A big batch shows its progress like any sort."""
+        job: Job | None = None
+
+        def found(n):
+            nonlocal job
+            if n < 10:
+                return
+            with self._job_lock:
+                if job is None and not (self.job and self.job.state == "running"):
+                    job = self.job = Job("sort", "Sorting new photos")
+                    job.step = "Sorting new photos"
+                if job is not None:
+                    job.total += n
+
+        def progress(r):
+            if job is not None:
+                job.done += 1
+                job.detail = r.source.name
+                job.folder = r.category if r.action in ("copied", "moved") else ""
+
+        with self._sort_lock:
+            try:
+                results = watcher.scan_once(progress, found, lambda: job is not None and job.stopping)
+            except Exception as e:
+                if job is not None:
+                    job.error, job.state = str(e) or "Something went wrong", "failed"
+                raise
+        if job is not None:
+            good = [r for r in results if r.action in ("copied", "moved")]
+            job.result = {"sorted": len(good), "stopped": job.stopping,
+                          "unsure": sum(r.category == "_Review" for r in good),
+                          "new_folders": sorted({r.category for r in good if r.new_folder}),
+                          "missing": []}
+            job.state = "done"
+        return results
 
     # --- requests from the screen ----------------------------------------------
     def get(self, what: str, query: dict) -> dict:
@@ -460,6 +516,21 @@ class Shell:
         if handler is None or not re.fullmatch(r"[a-z-]+", what):
             raise KeyError(what)
         return handler(body) or self.state()
+
+    def do_stop(self, body: dict) -> dict:
+        """Stop the running sort or scan after the photos it's working on."""
+        job = self.job
+        if job and job.state == "running" and job.kind in ("sort", "faces", "text"):
+            job.stopping = True
+            self.watch_paused = job.kind == "sort"
+        return None
+
+    def do_check_folder(self, body: dict) -> dict:
+        """Does a sync program upload this folder? The screen warns if so."""
+        from .start import cloud_service
+
+        path = body.get("path")
+        return {"cloud": cloud_service(path) if isinstance(path, str) and path.strip() else None}
 
     def do_pick(self, body: dict) -> dict:
         """Native folder picker. {path: None} when cancelled or not available."""
@@ -511,13 +582,19 @@ class Shell:
         for key in ("move", "new_folders", "faces", "watch"):
             if key in body:
                 s[key] = bool(body[key])
+        if body.get("theme") in ("system", "light", "dark"):
+            s["theme"] = body["theme"]
+        if type(body.get("tile")) is int:
+            s["tile"] = min(480, max(100, body["tile"]))
         if "sources" in body:
             lib = s["library"] or str(Path.home() / ".localsort-no-library")
             sources, _ = check_folders(body["sources"], lib)
             s["sources"] = [str(p) for p in sources]
         self.settings = s
         write_settings(s)
-        self.restart_watching()
+        if {"sources", "watch", "faces"} & set(body):
+            self.watch_paused = False
+            self.restart_watching()
         return None
 
     def do_library(self, body: dict) -> dict:
@@ -549,12 +626,57 @@ class Shell:
             def progress(n, total):
                 job.done, job.total = n, total
 
-            res = scan(Index(self.app.dest), FaceEngine(), progress)
+            res = scan(Index(self.app.dest), FaceEngine(), progress, lambda: job.stopping)
             job.step = "Done"
             job.result = {"faces": res["faces"], "people": res.get("people", 0),
                           "scanned": res["scanned"]}
 
         self.start_job("faces", "Finding faces", work)
+        return None
+
+    def do_forget_faces(self, body: dict) -> dict:
+        """Delete all face data and names from this library, and stop collecting it."""
+        if self.app is None:
+            raise ValueError("Choose your photos first.")
+        self.settings["faces"] = False
+        write_settings(self.settings)
+        self.restart_watching()  # the watcher holds a face finder
+        return {"deleted": self.app.forget_faces()}
+
+    def do_read_text(self, body: dict) -> dict:
+        """Read the text in every photo, so search finds words in any of them."""
+        from PIL import Image
+
+        from .ocr import get_reader
+        from .organizer import Index
+
+        if self.app is None:
+            raise ValueError("Choose your photos first.")
+        reader = get_reader()
+        if reader is None:
+            raise ValueError("Text reading isn't installed in this copy of LocalSort.")
+
+        def work(job: Job):
+            index = Index(self.app.dest)
+            todo = index.needs_text(None)
+            job.step, job.total = "Reading text in photos", len(todo)
+            found = 0
+            for image_id, path in todo:
+                if job.stopping:
+                    break
+                try:
+                    with Image.open(path) as im:
+                        text = reader.read(im)
+                    index.set_text(image_id, text)
+                    index.commit()
+                    found += bool(text)
+                except Exception:
+                    pass  # unreadable; the next run tries it again
+                job.done += 1
+            job.step = "Done"
+            job.result = {"scanned": job.done, "found": found, "stopped": job.stopping}
+
+        self.start_job("text", "Reading text in photos", work)
         return None
 
     def do_lock_setup(self, body: dict) -> dict:
@@ -655,8 +777,10 @@ def run(model_dir: Path | None = None, window: bool = True, port: int = 0) -> in
         if use_window:
             import webview
 
+            # What shows for a moment before the page does: match its light or dark look.
+            ground = "#161819" if read_settings().get("theme") == "dark" else "#e8ebed"
             win = webview.create_window("LocalSort", url, width=1360, height=880,
-                                        min_size=(760, 560), background_color="#303132",
+                                        min_size=(760, 560), background_color=ground,
                                         text_select=True)
             native.window = win
             try:

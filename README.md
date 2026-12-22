@@ -96,19 +96,28 @@ never your photos.
 
 ## The LocalSort window
 
-Everything is a button; you never need a terminal:
+Everything is a button; you never need a terminal. Each main folder has its own
+colour, and that colour follows it through the whole app.
 
-- **Add photos** (top bar): check your photo folders for new photos now, or
-  sort another folder once. While LocalSort is open it also sorts new photos
-  in your folders by itself (turn this off in Settings).
-- **Settings**: your photo folders, copy or move, creating new folders,
-  faces, the library location (**Show in file manager**, **Open another
-  library**), and the AI model download if it's missing.
+- **Home**: your library at a glance, with what needs checking or tidying up.
+- **Photos** show in their true shape. Drag the size slider to see more or
+  bigger ones. Click one to open it; scroll or press <kbd>+</kbd> to zoom in as
+  far as the photo's own pixels, <kbd>F</kbd> for the full screen.
+- **Many at once**: tick photos (Shift-click for a range, Ctrl+A for all), then
+  move, confirm, lock or trash them together, or drag them onto a folder on the
+  left. Everything has **Undo** (<kbd>Z</kbd>).
+- **Another folder…** (<kbd>M</kbd>): type a few letters to find a folder, or a
+  new name to create one.
+- **Add photos**: check your photo folders now, or sort another folder once.
+  LocalSort also sorts new photos in your folders by itself while it's open.
+  **Stop** ends a sort at any time; what's done stays done.
+- **Settings**: photo folders, copy or move, light or dark, reading text in all
+  photos, face data, and where the library is.
 - **Locked folder**: set it up with a passphrase; the recovery key is shown
-  once, to write down.
-- **Faces**: **Find faces** groups photos by person, on this computer.
-- **Trash**: **Empty trash** deletes for good, after asking.
-- **Export ZIP**: you choose where to save it.
+  once, to write down. You can change the passphrase there too.
+- **Cloud warning**: LocalSort never uploads anything, but OneDrive, Dropbox,
+  Google Drive and iCloud upload whatever is in *their* folders. If you choose
+  a library inside one, LocalSort says so, and it never suggests one.
 
 The window is the computer's own web view (Edge WebView2 on Windows, Qt on
 Linux) showing LocalSort's screen from this computer. If it can't open, for
@@ -127,7 +136,7 @@ anything in `frontend/`, rebuild it:
 cd frontend && npm install && npm run check && npm run build
 ```
 
-It uses the bundled Archivo font (SIL Open Font License, in
+It uses the bundled Familjen Grotesk font (SIL Open Font License, in
 `frontend/public/fonts`). It loads nothing from the internet and follows the
 server's strict Content-Security-Policy: no inline scripts or style
 attributes.
@@ -188,8 +197,8 @@ localsort export ~/Pictures/Sorted ~/Desktop/amira-2024.zip --person Amira --yea
 ```
 
 Or click **Export ZIP** on a folder, person, search or All photos in the
-review screen. It shows what will be included first, then saves to your
-Downloads folder. The ZIP mirrors your library (`Food/2024/photo.jpg`).
+review screen. It shows what will be included first, then saves where
+you choose. The ZIP mirrors your library (`Food/2024/photo.jpg`).
 
 - **Your location is removed by default.** Phone photos usually record where
   they were taken, often your home. For JPEGs only that bit of the file's
@@ -213,7 +222,8 @@ Off until you turn it on. Find faces and group them by person:
 localsort faces ~/Pictures/Sorted
 ```
 
-Then open **People** in the review screen. Click someone to:
+Then open **Faces** in the app (its **Find faces** button does the same).
+Click someone to:
 
 - **Name them.** Names are searchable: typing "Amira" shows Amira's photos.
   Giving two groups the same name joins them.
@@ -257,7 +267,7 @@ localsort lock-setup ~/Pictures/Sorted
 You choose a passphrase and get a **recovery key**, shown once. Write it down
 or keep it in a password manager, not on this computer.
 
-Lock photos from the review screen (**Move to… → Locked folder**), or from the
+Lock photos from the review screen (**Lock**, once it's set up), or from the
 command line:
 
 ```bash
@@ -272,11 +282,11 @@ passphrase needed for that):
 localsort watch ~/Downloads ~/Pictures/Sorted --move --lock-sensitive
 ```
 
-To see locked photos, open **Locked** in the review screen and enter your
+To see locked photos, open **Locked folder** in the app and enter your
 passphrase. It locks itself again after 10 minutes without activity, or when
 you click **Lock now**. From the terminal, `localsort locked` lists them and
 `localsort unlock` moves them back out. Forgot the passphrase? Run
-`localsort lock-passphrase --recovery` to set a new one with your recovery key.
+`localsort lock-passphrase --recovery`, or click **Forgot your passphrase?**, to set a new one with your recovery key.
 
 **What it protects:**
 
@@ -341,8 +351,7 @@ for desktop) or OneDrive's Camera Roll folder.
   your folders every time. A damaged file isn't retried until it changes.
 - Everything else works the same: categories, your corrections, reading text,
   the privacy guard.
-- If the review screen is open, a **"new photos sorted · Show"** button
-  appears when photos arrive.
+- If the app is open, new photos appear in it by themselves.
 
 Options: `--interval 10` (seconds between checks), `--settle 5` (how long a
 file must stay unchanged), `--once` (check once and exit, for schedulers), plus
@@ -409,9 +418,9 @@ This opens a page in your browser showing the least certain photos first. For
 each photo you can:
 
 - **Confirm** it (or press <kbd>Enter</kbd>) when the folder is right.
-- **Pick a suggestion** (or press <kbd>1</kbd>–<kbd>3</kbd>) to move it to
+- **Pick a suggestion** (or press its number) to move it to
   another folder. The file really moves on disk, keeping its year folder.
-- **Move to…** any folder, or create a new one.
+- **Another folder…** moves it to any folder, or a new one.
 
 **It learns from you.** Every photo you confirm or move becomes an example.
 When a later photo is nearly identical to one of them (an edited copy, a burst
@@ -505,21 +514,22 @@ photo shows everything that was read, with a **Copy** button.
 
 ## Clean up: duplicates, blurry photos, trash
 
-The review screen has a **Clean up** section:
+The review screen has a **Tidy up** section:
 
 - **Duplicates** groups exact copies and similar shots (bursts, edits,
   re-saved or resized copies, a shaky version of a good photo). LocalSort
   suggests the best one to keep: most pixels, then not blurry, then the
-  higher-quality file. Change the choice with the Keep / Remove buttons. If
+  higher-quality file. Click a photo to change the choice. If
   the photos aren't really duplicates, click **Not duplicates** and they won't
   be flagged again.
 - **Blurry** lists photos that look out of focus or shaky, blurriest first.
-  **Keep** the ones you like and they won't be flagged again.
+  Keep the ones you like and they won't be flagged again.
 - **Trash** holds everything you removed. **Restore** puts a photo back where it
   was.
 
 **Nothing is ever deleted by accident.** Removed photos move to `_Trash` inside
-your sorted folder. They're only deleted when you run:
+your sorted folder. They're only deleted when you click
+**Empty trash…** in **Trash**, or run:
 
 ```bash
 localsort empty-trash ~/Pictures/Sorted
@@ -567,8 +577,8 @@ No training needed: describe each folder in plain words. See
 Use `"Main/Sub"` names for subfolders, for example `"Travel/Road trips"`.
 A category scores as its best-matching description, so add a few specific ones.
 
-You can also make a folder in the review screen (**Move to… → New folder…**,
-`Travel/Road trips` for a subfolder). LocalSort remembers it for that library
+You can also make a folder in the review screen (**Another folder…**, then
+type its name; `Travel/Road trips` for a subfolder). LocalSort remembers it for that library
 and files photos like it there in later sorts.
 
 **New folders:** to keep only the built-in folders, sort with

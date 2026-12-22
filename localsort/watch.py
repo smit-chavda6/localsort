@@ -105,7 +105,8 @@ class Watcher:
         return ready
 
     def scan_once(self, progress: Callable[[SortResult], None] | None = None,
-                  found: Callable[[int], None] | None = None) -> list[SortResult]:
+                  found: Callable[[int], None] | None = None,
+                  should_stop: Callable[[], bool] = lambda: False) -> list[SortResult]:
         """Sort what's ready. found(n) is told how many photos each folder has ready."""
         results: list[SortResult] = []
         for source in self.sources:
@@ -116,7 +117,8 @@ class Watcher:
                 continue
             keys = dict(ready)
             run = sort_images(source, self.dest, self.classifier, self.opts,
-                              progress=progress, files=[p for p, _ in ready])
+                              progress=progress, files=[p for p, _ in ready],
+                              should_stop=should_stop)
             for r in run.results:
                 # Remember copies and failures; moved files are gone anyway.
                 if r.action != "moved" and r.source in keys:

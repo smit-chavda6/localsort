@@ -483,6 +483,7 @@ def sort_images(
     opts: SortOptions,
     progress: Callable[[SortResult], None] | None = None,
     files: list[Path] | None = None,
+    should_stop: Callable[[], bool] = lambda: False,
 ) -> RunSummary:
     """Sort images from `src` (or just `files`, for watch folders) into `dest`."""
     src, dest = src.resolve(), dest.resolve()
@@ -523,6 +524,8 @@ def sort_images(
             raise ValueError("--lock-sensitive needs a locked folder: run `localsort lock-setup` first.")
 
     for batch in _batched(images, opts.batch_size):
+        if should_stop():
+            break
         to_lock: list[tuple[SortResult, int]] = []
         loaded, ok_paths = [], []
         for p in batch:

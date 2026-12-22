@@ -1,33 +1,24 @@
 <script lang="ts">
   import type { Snippet } from "svelte";
-  import { app } from "../lib/state.svelte";
+  import Tab from "./Tab.svelte";
 
-  let { title, lede = "", actions }: { title: string; lede?: string; actions?: Snippet } = $props();
+  let { title, lede = "", folder = null, actions }:
+    { title: string; lede?: string; folder?: string | null; actions?: Snippet } = $props();
 </script>
 
-<div class="head">
+<header class="head">
   <div class="text">
-    <h1>{title}</h1>
+    <h1>{#if folder}<Tab {folder} size={34} />{/if}<span>{title}</span></h1>
     {#if lede}<p class="lede">{lede}</p>{/if}
   </div>
-  <div class="actions">
-    {#if app.newPhotos > 0}
-      <button class="btn quiet" onclick={() => app.changed()}>
-        {app.newPhotos} new {app.newPhotos === 1 ? "photo" : "photos"} sorted. Show
-      </button>
-    {/if}
-    {@render actions?.()}
-  </div>
-</div>
+  {#if actions}<div class="actions">{@render actions()}</div>{/if}
+</header>
 
 <style>
-  .head { display: flex; align-items: flex-start; gap: var(--s4); margin-bottom: var(--s5); }
-  .text { flex: 1; min-width: 0; }
-  h1 {
-    margin: 0; font-size: var(--t-xxl); line-height: 1.05; font-weight: 800;
-    font-stretch: var(--narrow); letter-spacing: 0.005em; overflow-wrap: anywhere;
-  }
+  .head { display: flex; flex-wrap: wrap; align-items: flex-end; gap: var(--s3) var(--s5); margin-bottom: var(--s5); }
+  .text { flex: 1 1 320px; min-width: 0; }
+  h1 { display: flex; align-items: center; gap: var(--s3); margin: 0; font-size: var(--t-xxl); }
+  h1 span { min-width: 0; overflow-wrap: anywhere; }
   .lede { margin: var(--s2) 0 0; color: var(--dim); max-width: 68ch; }
-  .actions { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: var(--s2); padding-top: var(--s1); }
-  @media (max-width: 720px) { h1 { font-size: var(--t-xl); } .head { flex-direction: column; } }
+  .actions { display: flex; flex-wrap: wrap; gap: var(--s2); }
 </style>

@@ -40,11 +40,35 @@ def save_config(cfg: dict) -> None:
 
 
 def _default_photos() -> Path:
-    home = Path.home()
-    for name in ("Pictures", "Photos", "My Pictures"):
-        if (home / name).is_dir():
-            return home / name
-    return home / "Pictures"
+    # Windows often keeps Pictures inside OneDrive instead of the home folder.
+    roots = [Path.home()] + [Path(os.environ[v]) for v in ("OneDrive", "OneDriveConsumer")
+                             if os.environ.get(v)]
+    for root in roots:
+        for name in ("Pictures", "Photos", "My Pictures"):
+            if (root / name).is_dir():
+                return root / name
+    return Path.home() / "Pictures"
+
+
+# Folder names that sync programs use for what they upload.
+_CLOUD = (("onedrive", "OneDrive"), ("dropbox", "Dropbox"), ("google drive", "Google Drive"),
+          ("googledrive", "Google Drive"), ("my drive", "Google Drive"), ("icloud", "iCloud"),
+          ("com~apple~clouddocs", "iCloud"), ("nextcloud", "Nextcloud"), ("owncloud", "ownCloud"),
+          ("pcloud", "pCloud"), ("megasync", "MEGA"), ("box sync", "Box"))
+
+
+def cloud_service(path: Path | str) -> str | None:
+    """Which service uploads what's in this folder, if any ("OneDrive")."""
+    p = Path(path).expanduser()
+    for var in ("OneDrive", "OneDriveConsumer", "OneDriveCommercial"):
+        root = os.environ.get(var)
+        if root and (p == Path(root) or Path(root) in p.parents):
+            return "OneDrive"
+    for part in p.parts:
+        for start, name in _CLOUD:
+            if part.lower().startswith(start):
+                return name
+    return None
 
 
 def _ask(prompt: str, default: str, ask=input) -> str:

@@ -1,22 +1,29 @@
 import { api } from "./api";
+import { seedColors } from "./colors";
 import type { Photo, Summary, View } from "./types";
 
-interface UndoStep { label: string; run: () => Promise<void> }
+/** `run` may give back the photo as it is again, so an open viewer can show it. */
+interface UndoStep { label: string; run: () => Promise<Photo | void> }
 
 /** Everything the whole screen shares: where you are, the library summary,
  *  the notice at the bottom, and what Undo would put back. */
 class AppState {
-  view = $state<View>({ kind: "todo" });
+  view = $state<View>({ kind: "home" });
   summary = $state<Summary | null>(null);
   /** Bumped after any change, so open views reload their photos. */
   version = $state(0);
   toast = $state<{ text: string; error: boolean; undo: boolean } | null>(null);
-  newPhotos = $state(0);
+  /** The full-window viewer is open: lists behind it wait before reloading. */
+  viewing = $state(false);
+  /** A photo Undo just put back. */
+  undone = $state<{ photo: Photo } | null>(null);
+  /** Folders you chose by hand lately, newest first. */
+  recent = $state<string[]>([]);
   /** Open dialogs. */
   textPhoto = $state<Photo | null>(null);
   keysOpen = $state(false);
   exportQuery = $state<URLSearchParams | null>(null);
-  newFolder = $state<((name: string | null) => void) | null>(null);
+  picking = $state<{ title: string; current: string | null; answer: (name: string | null) => void } | null>(null);
   confirming = $state<{ title: string; text: string; ok: string; danger: boolean;
                         answer: (yes: boolean) => void } | null>(null);
   askingPath = $state<{ title: string; text: string; answer: (path: string | null) => void } | null>(null);
@@ -27,14 +34,14 @@ class AppState {
   go(view: View) {
     this.view = view;
     document.getElementById("main")?.focus({ preventScroll: true });
-    window.scrollTo({ top: 0 });
+    document.getElementById("main")?.scrollTo({ top: 0 });
   }
 
   async refresh() {
     const s = await api<Summary>("api/summary");
+    seedColors(s.categories);
     this.summary = s;
     this.knownTotal = s.total + s.trash.count;
-    this.newPhotos = 0;
   }
 
   /** After a change: reload the summary and tell open views to reload too. */
@@ -48,13 +55,17 @@ class AppState {
     this.version++;
   }
 
-  /** Photos added by `localsort watch` while this page is open. */
+  /** Show photos sorted in the background, and notice when the locked folder closes itself. */
   async checkForNew() {
-    if (document.hidden) return;
+    if (document.hidden || !this.summary) return;
     try {
       const s = await api<Summary>("api/summary");
       const total = s.total + s.trash.count;
-      if (this.knownTotal !== null && total > this.knownTotal) this.newPhotos = total - this.knownTotal;
+      const added = this.knownTotal === null ? 0 : total - this.knownTotal;
+      const closed = this.summary.locked.open && !s.locked.open;
+      if (added > 0 || closed) await this.changed(s);
+      if (added > 0) this.notify(`${added} new photo${added === 1 ? "" : "s"} sorted`);
+      if (closed && this.view.kind === "locked") this.notify("The locked folder closed by itself");
     } catch { /* LocalSort was closed */ }
   }
 
@@ -72,9 +83,13 @@ class AppState {
 
   get canUndo() { return this.undoStack.length > 0; }
 
-  /** Ask for a new folder name; resolves null if cancelled. */
-  askNewFolder(): Promise<string | null> {
-    return new Promise((resolve) => { this.newFolder = resolve; });
+  /** Choose a folder, or type a new one; null if cancelled. */
+  pickFolder(title: string, current: string | null = null): Promise<string | null> {
+    return new Promise((answer) => { this.picking = { title, current, answer }; });
+  }
+
+  remember(folder: string) {
+    this.recent = [folder, ...this.recent.filter((f) => f !== folder)].slice(0, 6);
   }
 
   /** A yes/no question in a dialog of our own (the window may not show browser ones). */
@@ -91,7 +106,8 @@ class AppState {
     const step = this.undoStack.pop();
     if (!step) { this.notify("Nothing to undo"); return; }
     try {
-      await step.run();
+      const photo = await step.run();
+      this.undone = photo ? { photo } : null;
       this.notify(`Undone: ${step.label}`);
       await this.changed();
     } catch (e) {

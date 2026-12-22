@@ -1,7 +1,7 @@
 <script lang="ts">
-  import Head from "../components/Head.svelte";
   import Viewer from "../components/Viewer.svelte";
-  import { api, plural } from "../lib/api";
+  import Head from "../components/Head.svelte";
+  import { api } from "../lib/api";
   import { app } from "../lib/state.svelte";
   import type { Photo } from "../lib/types";
 
@@ -9,40 +9,31 @@
   let photos = $state<Photo[]>([]);
   let index = $state(0);
   let loading = $state(true);
+  const seen = new Set<number>();
 
   $effect(() => {
     void app.version;
-    loading = true;
+    // Photos sorted while you're checking join the end; your place never moves.
     api<{ images: Photo[] }>("api/images?view=todo")
-      .then((r) => { photos = r.images; index = Math.min(index, Math.max(0, r.images.length - 1)); loading = false; })
+      .then((r) => {
+        const fresh = r.images.filter((p) => !seen.has(p.id));
+        for (const p of fresh) seen.add(p.id);
+        photos.push(...fresh);
+        loading = false;
+      })
       .catch((e) => { app.fail(e); loading = false; });
   });
-
-  const lede = $derived(photos.length
-    ? `${plural(photos.length, "photo")} to check, least certain first. Pick the right folder for each one, or confirm LocalSort's choice.`
-    : "");
 </script>
 
-<Head title="To review" {lede} />
-
-{#if loading && !photos.length}
-  <p class="muted">Loading…</p>
-{:else if photos.length}
-  <Viewer bind:photos bind:index mode="review" />
-{:else}
+{#if photos.length}
+  <Viewer bind:photos bind:index mode="review" title="Home"
+          onclose={() => { if (photos.length) app.go({ kind: "home" }); }} />
+{:else if !loading}
+  <Head title={app.summary?.total ? "Everything is checked" : "Nothing to check yet"} />
   <div class="empty">
-    <h2>{app.summary?.total ? "You've checked everything" : "No photos yet"}</h2>
-    {#if app.summary?.total}
-      <p>New photos appear here after LocalSort sorts them. Your corrections teach it to sort similar photos the same way.</p>
-      <button class="btn" onclick={() => app.go({ kind: "all" })}>See all photos</button>
-    {:else}
-      <p>Add photos to the folder you chose, then open LocalSort again. It sorts them and brings you back here.</p>
-    {/if}
+    <p>{app.summary?.total
+      ? "New photos show up here after LocalSort sorts them. What you corrected helps it sort similar photos the same way."
+      : "Once LocalSort has sorted some photos, you can check its choices here."}</p>
+    <button class="btn primary" onclick={() => app.go({ kind: "home" })}>Go to your library</button>
   </div>
 {/if}
-
-<style>
-  .empty { max-width: 56ch; padding: var(--s5) 0; }
-  .empty h2 { margin: 0 0 var(--s2); font-size: var(--t-xl); font-weight: 750; font-stretch: var(--narrow); }
-  .empty p { margin: 0 0 var(--s4); color: var(--dim); }
-</style>

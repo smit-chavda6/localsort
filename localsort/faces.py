@@ -399,11 +399,13 @@ def face_box(db, face_id: int):
         " WHERE f.id=? AND i.action IN ('copied','moved')", (face_id,)).fetchone()
 
 
-def scan(index, engine: FaceEngine, progress=None) -> dict:
+def scan(index, engine: FaceEngine, progress=None, should_stop=lambda: False) -> dict:
     """Find faces in photos not scanned yet, then group them."""
     todo = unscanned(index)
     found = 0
     for n, (image_id, path) in enumerate(todo, 1):
+        if should_stop():
+            break
         try:
             with Image.open(path) as im:
                 im.load()

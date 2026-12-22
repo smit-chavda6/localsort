@@ -1,71 +1,232 @@
+<script module lang="ts">
+  /** Which order you like, kept while the window is open. */
+  const chosen = $state<{ order: "new" | "old" | "sure" | "name" }>({ order: "new" });
+</script>
+
 <script lang="ts">
-  import type { Snippet } from "svelte";
+  import { untrack, type Snippet } from "svelte";
+  import Grid from "../components/Grid.svelte";
   import Head from "../components/Head.svelte";
-  import Sheet from "../components/Sheet.svelte";
-  import Frame from "../components/Frame.svelte";
+  import Icon from "../components/Icon.svelte";
   import Viewer, { type Mode } from "../components/Viewer.svelte";
+  import { batch, type BatchAction } from "../lib/actions";
+  import { plural } from "../lib/api";
+  import { mainOf } from "../lib/folders";
+  import { shell } from "../lib/shell.svelte";
   import { app } from "../lib/state.svelte";
-  import { takenDate } from "../lib/api";
   import type { Photo } from "../lib/types";
 
-  // A set of photos as a contact sheet. Clicking one opens it in the viewer.
+  // A list of photos in rows. Opening one shows it in the viewer; ticking some
+  // brings up what you can do with all of them.
   let {
-    title, lede = "", load, mode, exportParams = null, sub, tools, empty,
+    title, lede = "", folder = null, load, mode, exportParams = null, caption, tools, empty,
   }: {
-    title: string; lede?: string; load: () => Promise<Photo[]>; mode: Mode;
-    exportParams?: URLSearchParams | null; sub?: (p: Photo) => string;
-    tools?: Snippet; empty?: Snippet;
+    title: string; lede?: string; folder?: string | null; load: () => Promise<Photo[]>; mode: Mode;
+    exportParams?: URLSearchParams | null; caption?: (p: Photo) => string; tools?: Snippet; empty?: Snippet;
   } = $props();
 
   let photos = $state<Photo[]>([]);
   let loading = $state(true);
   let open = $state(false);
   let idx = $state(0);
+  let picked = $state<number[]>([]);
+  let shown = $state(150);
+  let busy = $state(false);
+
+  const sortable = $derived(mode === "library" || mode === "person");
+  function arrange(list: Photo[]) {
+    if (!sortable) return list;
+    const when = (p: Photo) => p.taken ?? "";
+    const by = {
+      new: (a: Photo, b: Photo) => when(b).localeCompare(when(a)),
+      old: (a: Photo, b: Photo) => when(a).localeCompare(when(b)),
+      sure: (a: Photo, b: Photo) => Number(a.reviewed) - Number(b.reviewed) || a.confidence - b.confidence,
+      name: (a: Photo, b: Photo) => a.name.localeCompare(b.name, undefined, { numeric: true }),
+    }[chosen.order];
+    return [...list].sort(by);
+  }
 
   $effect(() => {
     void app.version;
     const fn = load;
-    loading = true;
-    fn().then((p) => { photos = p; loading = false; if (idx >= p.length) open = false; })
-      .catch((e) => { app.fail(e); loading = false; });
+    // While a photo is open the list keeps still; closing it reloads.
+    if (open) return;
+    fn().then((p) => {
+      if (open) return;
+      photos = arrange(p);
+      const ids = new Set(p.map((x) => x.id));
+      picked = picked.filter((id) => ids.has(id));
+      loading = false;
+    }).catch((e) => { app.fail(e); loading = false; });
   });
+  $effect(() => { void chosen.order; untrack(() => { photos = arrange(photos); }); });
+
+  /** Split by month or year, but only when that gives decent-sized groups. */
+  const groups = $derived.by(() => {
+    const list = photos.slice(0, shown);
+    const plain = [{ key: "", start: 0, list }];
+    if (!sortable || !["new", "old"].includes(chosen.order)) return plain;
+    for (const [len, form] of [[7, { month: "long", year: "numeric" }], [4, { year: "numeric" }]] as const) {
+      const keys = new Set(photos.map((p) => (p.taken ?? "").slice(0, len)));
+      if (keys.size < 2 || photos.length / keys.size < 7) continue;
+      const out: typeof plain = [];
+      for (const [i, p] of list.entries()) {
+        const k = (p.taken ?? "").slice(0, len);
+        const d = new Date(p.taken ?? "");
+        const key = k && !Number.isNaN(d.getTime()) ? d.toLocaleDateString(undefined, form) : "No date";
+        if (out.at(-1)?.key !== key) out.push({ key, start: i, list: [] });
+        out.at(-1)!.list.push(p);
+      }
+      return out;
+    }
+    return plain;
+  });
+
+  function more(node: HTMLElement) {
+    const o = new IntersectionObserver((e) => { if (e[0].isIntersecting) shown += 150; }, { rootMargin: "1200px" });
+    o.observe(node);
+    return () => o.disconnect();
+  }
 
   function close() {
     open = false;
-    const back = idx;
-    queueMicrotask(() => document.querySelectorAll<HTMLElement>(".setgrid .frame")[back]?.focus());
+    const back = photos[idx]?.id;
+    setTimeout(() => {
+      const at = photos.findIndex((p) => p.id === back);
+      document.querySelectorAll<HTMLElement>("main .tile .open")[at]?.focus();
+    }, 60);
   }
-  const caption = (p: Photo) => sub ? sub(p) : takenDate(p.taken);
+  /** After moving a photo from here: is it still part of this list? */
+  const stays = (p: Photo) => !folder || p.category === folder || (!folder.includes("/") && mainOf(p.category) === folder);
+
+  // ---- many at once
+  let size = $state(220);
+  const height = $derived(shell.state?.settings.tile ?? size);
+  let saving: ReturnType<typeof setTimeout> | undefined;
+  function resize(v: number) {
+    size = v;
+    if (!shell.state) return;
+    shell.state.settings.tile = v;
+    clearTimeout(saving);
+    saving = setTimeout(() => shell.post("settings", { tile: v }).catch(() => {}), 500);
+  }
+  const files = $derived(mode === "library" || mode === "person");
+  const unchecked = $derived(photos.filter((p) => !p.reviewed && p.category !== app.summary?.review_folder).map((p) => p.id));
+  const selectable = $derived(mode !== "locked" && mode !== "look");
+
+  async function all(action: BatchAction, ids = picked, category: string | null = null) {
+    if (busy) return;
+    busy = true;
+    if (await batch(action, [...ids], category)) picked = [];
+    busy = false;
+  }
+  async function moveTo() {
+    const name = await app.pickFolder(`Move ${plural(picked.length, "photo")} to`);
+    if (name) await all("file", picked, name);
+  }
+  async function confirmAll() {
+    const yes = unchecked.length < 2 || await app.confirm("All in the right place?",
+      `${plural(unchecked.length, "photo")} will be marked as checked and stay where they are. LocalSort learns from them, so take out any that don't belong first.`,
+      `Confirm ${unchecked.length}`);
+    if (yes) await all("file", unchecked);
+  }
+  async function trashAll() {
+    const yes = await app.confirm("Move all to the trash?", `${plural(photos.length, "photo")} will move to the trash. You can restore them from there.`, "Move to trash", true);
+    if (yes) await all("trash", photos.map((p) => p.id));
+  }
+  function onkeydown(e: KeyboardEvent) {
+    const t = e.target as HTMLElement;
+    if (open || !selectable || ["INPUT", "SELECT", "TEXTAREA"].includes(t.tagName) || document.querySelector("dialog[open]")) return;
+    if (e.key === "a" && (e.ctrlKey || e.metaKey)) picked = photos.map((p) => p.id);
+    else if (e.key === "Escape" && picked.length) picked = [];
+    else if (picked.length && !e.ctrlKey && !e.metaKey && files && e.key === "m") void moveTo();
+    else if (picked.length && !e.ctrlKey && !e.metaKey && mode !== "trash" && (e.key === "x" || e.key === "Delete")) void all("trash");
+    else return;
+    e.preventDefault();
+  }
 </script>
 
-<Head {title} lede={open ? "" : lede}>
+<svelte:window {onkeydown} />
+
+<div inert={open}>
+<Head {title} {lede} {folder}>
   {#snippet actions()}
-    {#if exportParams && photos.length && !open}
-      <button class="btn quiet" onclick={() => (app.exportQuery = exportParams)}>Export ZIP</button>
+    {#if files && unchecked.length}
+      <button class="btn quiet" onclick={confirmAll} disabled={busy}><Icon name="check" size={18} /> All correct</button>
+    {/if}
+    {#if mode === "blurry" && photos.length > 1}
+      <button class="btn quiet danger" onclick={trashAll} disabled={busy}>Move all to trash</button>
+    {/if}
+    {#if exportParams && photos.length}
+      <button class="btn quiet" onclick={() => (app.exportQuery = exportParams)}><Icon name="zip" size={18} /> Export ZIP</button>
     {/if}
   {/snippet}
 </Head>
 
-{#if !open}
-  {@render tools?.()}
-  {#if loading && !photos.length}
-    <p class="muted">Loading…</p>
-  {:else if !photos.length}
-    {@render empty?.()}
-  {:else}
-    <div class="setgrid">
-      <Sheet>
-        {#each photos as p, i (p.id)}
-          <div role="listitem">
-            <Frame src={p.missing ? null : `thumb/${p.id}`} name={p.name} sub={caption(p)}
-                   mark={p.reviewed && mode === "library" ? "keep" : null}
-                   label="{p.name}, open" onclick={() => { idx = i; open = true; }} />
-          </div>
-        {/each}
-      </Sheet>
-    </div>
-  {/if}
+{@render tools?.()}
+
+{#if photos.length}
+  <div class="view">
+    <span class="muted">{plural(photos.length, "photo")}</span>
+    {#if sortable}
+      <label><span class="sr">Order</span>
+        <select class="select" bind:value={chosen.order}>
+          <option value="new">Newest first</option><option value="old">Oldest first</option>
+          <option value="sure">Least certain first</option><option value="name">By name</option>
+        </select></label>
+    {/if}
+    <label class="size"><span>Size</span>
+      <input type="range" min="110" max="420" step="10" value={height} oninput={(e) => resize(e.currentTarget.valueAsNumber)} /></label>
+  </div>
+  {#each groups as g (g.key + g.start)}
+    {#if g.key}<h2>{g.key}</h2>{/if}
+    <Grid photos={g.list} start={g.start} {height} bind:picked {selectable} {caption} colours={!folder && mode !== "locked"}
+          onopen={(i) => { idx = i; open = true; }} />
+  {/each}
+  {#if photos.length > shown}{#key shown}<div {@attach more} class="more"></div>{/key}{/if}
+{:else if loading}
+  <p class="muted">Loading…</p>
+{:else if empty}
+  {@render empty()}
 {:else}
-  <Viewer bind:photos bind:index={idx} {mode} onclose={close}
-          onchanged={() => { if (!photos.length) open = false; }} />
+  <div class="empty"><p>No photos here any more.</p></div>
 {/if}
+
+{#if picked.length}
+  <div class="selection" role="region" aria-label="Selected photos">
+    <b>{picked.length} selected</b>
+    {#if files}
+      <button class="btn" onclick={moveTo} disabled={busy}><Icon name="folder" size={18} /> Move to…</button>
+      <button class="btn" onclick={() => all("file")} disabled={busy}><Icon name="check" size={18} /> Correct here</button>
+      {#if app.summary?.locked.set_up}<button class="btn" onclick={() => all("lock")} disabled={busy}><Icon name="lock" size={18} /> Lock</button>{/if}
+    {:else if mode === "blurry"}
+      <button class="btn" onclick={() => all("sharp")} disabled={busy}><Icon name="check" size={18} /> Keep</button>
+    {:else if mode === "trash"}
+      <button class="btn" onclick={() => all("restore")} disabled={busy}>Restore</button>
+    {/if}
+    {#if mode !== "trash"}<button class="btn danger" onclick={() => all("trash")} disabled={busy}><Icon name="trash" size={18} /> Trash</button>{/if}
+    <button class="btn icon" aria-label="Clear selection" onclick={() => (picked = [])}><Icon name="close" size={18} /></button>
+  </div>
+{/if}
+
+</div>
+
+{#if open}
+  <Viewer bind:photos bind:index={idx} {mode} {title} {stays} onclose={close} />
+{/if}
+
+<style>
+  .view { display: flex; flex-wrap: wrap; align-items: center; gap: var(--s2) var(--s4); margin-bottom: var(--s3); }
+  .view .muted { margin-right: auto; }
+  .size { display: flex; align-items: center; gap: var(--s2); color: var(--dim); }
+  .size input { width: 130px; accent-color: var(--ink); }
+  h2 { margin: var(--s5) 0 var(--s2); font-size: var(--t-xl); }
+  .view + h2 { margin-top: 0; }
+  .more { height: 1px; }
+  .selection {
+    position: sticky; bottom: var(--s4); z-index: 9; display: flex; flex-wrap: wrap; align-items: center; gap: var(--s2);
+    width: fit-content; max-width: 100%; margin: var(--s5) auto 0; padding: var(--s2) var(--s2) var(--s2) var(--s4);
+    border: 1px solid var(--line); border-radius: 12px; background: var(--sheet); box-shadow: var(--shadow);
+  }
+  .selection b { margin-right: var(--s2); }
+</style>

@@ -36,6 +36,11 @@ export function plural(n: number, one: string, many = `${one}s`): string {
   return `${n} ${n === 1 ? one : many}`;
 }
 
+/** Thumbnail address, big enough for `side` CSS pixels on this screen. */
+export function thumb(id: number, side: number): string {
+  return `thumb/${id}?s=${Math.ceil(side * Math.min(3, window.devicePixelRatio || 1))}`;
+}
+
 export function takenDate(iso: string | null): string {
   if (!iso) return "";
   const d = new Date(iso);

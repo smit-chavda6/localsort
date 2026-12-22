@@ -1,4 +1,4 @@
-"""Draw LocalSort's icon: a grease-pencil tick over a stack of prints.
+"""Draw LocalSort's icon: three stacked folders in the app's colours.
 
 Writes packaging/build/localsort.png (512 px) and localsort.ico (Windows).
 """
@@ -12,18 +12,18 @@ out.mkdir(parents=True, exist_ok=True)
 S = 1024  # drawn large, scaled down for smoothness
 im = Image.new("RGBA", (S, S), (0, 0, 0, 0))
 d = ImageDraw.Draw(im)
-d.rounded_rectangle((40, 40, S - 40, S - 40), radius=210, fill=(48, 49, 50, 255))
-# Two prints, the back one tilted.
-back = Image.new("RGBA", (S, S), (0, 0, 0, 0))
-ImageDraw.Draw(back).rounded_rectangle((300, 250, 760, 640), radius=26, fill=(166, 165, 161, 255))
-im.alpha_composite(back.rotate(9, center=(530, 445), resample=Image.BICUBIC))
-d.rounded_rectangle((250, 330, 720, 730), radius=26, fill=(236, 235, 231, 255))
-d.rounded_rectangle((285, 365, 685, 640), radius=10, fill=(38, 39, 40, 255))
-d.polygon([(300, 625), (430, 470), (520, 565), (580, 505), (670, 625)], fill=(90, 92, 96, 255))
-# The amber tick.
-d.line([(470, 690), (590, 800), (840, 470)], fill=(237, 178, 75, 255), width=78, joint="curve")
-for x, y in ((470, 690), (840, 470)):
-    d.ellipse((x - 39, y - 39, x + 39, y + 39), fill=(237, 178, 75, 255))
+d.rounded_rectangle((40, 40, S - 40, S - 40), radius=210, fill=(255, 255, 255, 255))
+# Three folders, the same as in the app: (left, top, colour), back to front.
+RIGHT, GAP = 850, 22
+for left, top, color in ((370, 200, "#2b7a39"), (270, 370, "#0b70b0"), (174, 540, "#c2385a")):
+    def folder(grow, fill):
+        tab, step = left + 230, 72
+        d.rounded_rectangle((left - grow, top - grow, tab + grow, top + 200), radius=28, fill=fill)
+        d.polygon([(tab - 40, top - grow), (tab + grow * 0.6, top - grow), (tab + step + grow * 0.6, top + step - grow),
+                   (tab + step, top + 200), (tab - 40, top + 200)], fill=fill)
+        d.rounded_rectangle((left - grow, top + step - grow, RIGHT + grow, 830 + grow), radius=28, fill=fill)
+    folder(GAP, (255, 255, 255, 255))
+    folder(0, color)
 icon = im.resize((512, 512), Image.LANCZOS)
 icon.save(out / "localsort.png")
 icon.save(out / "localsort.ico", sizes=[(16, 16), (24, 24), (32, 32), (48, 48), (64, 64), (128, 128), (256, 256)])
