@@ -56,8 +56,10 @@ page (or, for a test build, the **Actions → Installers** run's artifacts):
 Both include the AI models, so LocalSort **never connects to the internet**,
 not even once. Each download has a `.sha256` file to check it.
 
-Building them yourself: see `.github/workflows/installers.yml` (PyInstaller,
-Inno Setup on Windows, appimagetool on Linux).
+New releases are automatic: raise `version` in `pyproject.toml` and push to
+`main`. GitHub Actions builds and tests both installers, then publishes them
+as release `v<version>`. How they're built: `.github/workflows/installers.yml`
+(PyInstaller, Inno Setup on Windows, appimagetool on Linux).
 
 ## Install with Python
 
