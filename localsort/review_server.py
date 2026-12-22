@@ -38,6 +38,7 @@ from .vault import Vault, VaultError
 from . import faces as face_data
 from . import display
 from . import export as exporter
+from . import quick
 
 AUTO_LOCK_SECONDS = 600  # the locked folder closes again after 10 idle minutes
 
@@ -381,6 +382,22 @@ class ReviewApp:
             out.append({**f, "covers": covers, "subs": [{"name": k, "total": n} for k, n in subs]})
         out.sort(key=lambda f: (f["name"] == REVIEW_FOLDER, -f["total"], f["name"]))
         return {"folders": out}
+
+    QUICK_AT_ONCE = 30
+
+    def quick(self, skip: list[int] = (), count_only: bool = False) -> dict:
+        """Unchecked photos in groups that look alike, for confirming a group at a time.
+
+        `skip` are photos the screen already shows, or that were set aside."""
+        with self.lock:
+            self._sync()
+            groups = quick.find(self.index, skip=set(skip))
+            photos = sum(len(g["items"]) for g in groups)
+            now = [] if count_only else groups[:self.QUICK_AT_ONCE]
+            quick.mark_doubtful(self.index, now)
+        return {"total": len(groups), "photos": photos, "groups": [
+            {"category": g["category"], "choices": g["choices"], "doubtful": g["doubtful"],
+             "images": [self._public(i) for i in g["items"]]} for g in now]}
 
     BATCH_ACTIONS = ("file", "trash", "restore", "sharp", "lock", "undo")
 
@@ -745,6 +762,8 @@ def make_handler(app: ReviewApp, port_ref: dict, control=None):
                     return self._json(200, app.summary())
                 if rest == "api/library":
                     return self._json(200, app.library())
+                if rest == "api/quick":  # how many there are; POST gets the groups
+                    return self._json(200, app.quick(count_only=True))
                 if rest == "api/search":
                     q = (query.get("q") or [""])[0][:200]
                     return self._json(200, {"query": q, **app.search(q)})
@@ -856,6 +875,12 @@ def make_handler(app: ReviewApp, port_ref: dict, control=None):
                 if rest == "api/batch":
                     res = app.batch(body)
                     return self._json(200, {**res, "summary": app.summary()})
+                # api/quick {skip: [ids]}: the next groups of look-alikes to check
+                if rest == "api/quick":
+                    skip = body.get("skip") or []
+                    if not isinstance(skip, list) or not all(type(i) is int for i in skip):
+                        return self._error(400, "skip must be a list of photo ids")
+                    return self._json(200, app.quick(skip))
                 if rest == "api/faces/forget":
                     return self._json(200, {"deleted": app.forget_faces(), "summary": app.summary()})
                 # api/vault/unlock {passphrase} | passphrase {new, passphrase|recovery_key} | lock

@@ -59,6 +59,10 @@ export interface LibraryFolder {
 
 export interface DuplicateGroup { kind: "exact" | "similar"; keep: number; images: Photo[] }
 
+/** Look-alikes waiting to be checked together. `choices` fit the group best, best first. */
+export interface QuickGroup { category: string; choices: Score[]; doubtful: number[]; images: Photo[] }
+export interface QuickGroups { total: number; photos: number; groups: QuickGroup[] }
+
 export interface SearchResults {
   query: string;
   text: Photo[];
@@ -71,6 +75,7 @@ export interface SearchResults {
 export type View =
   | { kind: "home" }
   | { kind: "todo" }
+  | { kind: "quick" }
   | { kind: "all" }
   | { kind: "folder"; name: string }
   | { kind: "search"; query: string }

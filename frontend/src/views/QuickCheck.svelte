@@ -1,0 +1,209 @@
+<script lang="ts">
+  import { untrack } from "svelte";
+  import Head from "../components/Head.svelte";
+  import Icon from "../components/Icon.svelte";
+  import Viewer from "../components/Viewer.svelte";
+  import { batch, label } from "../lib/actions";
+  import { api, plural, thumb } from "../lib/api";
+  import { colorOf } from "../lib/colors";
+  import { subOf } from "../lib/folders";
+  import { rowHeight } from "../lib/rows";
+  import { app } from "../lib/state.svelte";
+  import type { Photo, QuickGroup, QuickGroups } from "../lib/types";
+
+  // Look-alikes that went to the same folder, one group at a time. Take out any
+  // that don't belong, then one click settles the rest.
+  let groups = $state<QuickGroup[]>([]);
+  let more = $state(0);
+  let loading = $state(true);
+  let out = $state<number[]>([]);
+  let busy = $state(false);
+  let checked = $state(0);
+  /** Photos already shown here: decided, set aside or waiting in `groups`. */
+  const seen = new Set<number>();
+
+  const group = $derived<QuickGroup | undefined>(groups[0]);
+  const unsure = $derived(group?.category === app.summary?.review_folder);
+  const chosen = $derived(group?.images.filter((p) => !out.includes(p.id)) ?? []);
+  const place = $derived(group ? subOf(group.category) ?? label(group.category) : "");
+  /** Numbered folders. For a filed group, 1 is where it already is. */
+  const choices = $derived(group?.choices ?? []);
+
+  let asking = false;
+  async function fetchMore() {
+    if (asking || groups.length >= 10) return;
+    asking = true;
+    try {
+      const r = await api<QuickGroups>("api/quick", { skip: [...seen] });
+      const fresh = r.groups.filter((g) => !g.images.some((p) => seen.has(p.id)));
+      for (const p of fresh.flatMap((g) => g.images)) seen.add(p.id);
+      groups.push(...fresh);
+      more = r.total - r.groups.length;
+    } catch (e) { app.fail(e); }
+    asking = false;
+    loading = false;
+  }
+  $effect(() => { void app.version; untrack(() => void fetchMore()); });
+
+  function next() {
+    groups.shift();
+    out = [];
+    if (!groups.length && more) loading = true;
+    void fetchMore();
+  }
+  async function decide(category: string | null) {
+    if (!group || busy || !ready) return;
+    if (!chosen.length) { next(); return; }
+    busy = true;
+    const was = group;
+    const left = [...out];
+    const n = chosen.length;
+    const target = category === was.category ? null : category;
+    const ok = await batch("file", chosen.map((p) => p.id), target, () => {
+      // Undo brings the whole group back, as it was.
+      groups.unshift(was);
+      out = left;
+      checked -= n;
+    });
+    if (ok) { checked += n; next(); }
+    busy = false;
+  }
+  async function other() {
+    if (!group || busy || !ready || !chosen.length) return;
+    const name = await app.pickFolder(chosen.length === 1 ? "Move this photo to" : `Move ${chosen.length} photos to`, unsure ? null : group.category);
+    if (name) await decide(name);
+  }
+  function toggle(id: number) {
+    out = out.includes(id) ? out.filter((x) => x !== id) : [...out, id];
+  }
+
+  // Nothing can be confirmed before you could have seen it.
+  let shown = $state<Record<number, boolean>>({});
+  const ready = $derived(group?.images.every((p) => p.missing || shown[p.id]) ?? false);
+
+  // ---- every photo of the group on screen at once, as big as they'll go
+  let area = $state<HTMLDivElement>();
+  let width = $state(0);
+  let windowHeight = $state(window.innerHeight);
+  let top = $state(260);
+  $effect(() => {
+    void group; void width; void windowHeight;
+    if (area) top = area.getBoundingClientRect().top + (document.getElementById("main")?.scrollTop ?? 0);
+  });
+  const GAP = 8;
+  const shape = (p: Photo) => (p.width && p.height ? Math.min(2.6, Math.max(0.5, p.width / p.height)) : 1);
+  const height = $derived(rowHeight(group?.images.map(shape) ?? [], width || 800, windowHeight - top - 28, GAP));
+  const src = (p: Photo) => thumb(p.id, height * Math.max(1, shape(p)));
+  /** Fetched ahead, so the next group is there the moment you decide. */
+  const upcoming = $derived(groups[1]?.images.filter((p) => !p.missing) ?? []);
+
+  let looking = $state<Photo[]>([]);
+  let idx = $state(0);
+
+  function onkeydown(e: KeyboardEvent) {
+    const t = e.target as HTMLElement;
+    if (looking.length || ["INPUT", "SELECT", "TEXTAREA"].includes(t.tagName) || document.querySelector("dialog[open]")) return;
+    if (e.metaKey || e.ctrlKey || e.altKey || e.repeat || !group) return;
+    const k = e.key.toLowerCase();
+    // Enter on a photo still means "yes"; Space is what takes a photo out.
+    if (k === "enter" && !unsure && (t.tagName !== "BUTTON" || t.classList.contains("shot"))) void decide(null);
+    else if (/^[1-9]$/.test(k) && choices[Number(k) - 1]) void decide(choices[Number(k) - 1].category);
+    else if (k === "m") void other();
+    else if (k === "s") next();
+    else return;
+    e.preventDefault();
+  }
+  /** After a click, Enter should answer the question, not press the same button again. */
+  function letGo(e: MouseEvent) {
+    if (e.detail > 0) (document.activeElement as HTMLElement | null)?.blur();
+  }
+</script>
+
+<svelte:window {onkeydown} bind:innerHeight={windowHeight} />
+
+{#if group}
+  <!-- svelte-ignore a11y_no_static_element_interactions, a11y_click_events_have_key_events -->
+  <div inert={looking.length > 0} onclick={letGo} style:--c={colorOf(group.category)}>
+    <Head title={unsure ? "Where do these go?" : `Do these belong in ${label(group.category)}?`} folder={group.category}
+          lede={unsure ? "LocalSort wasn't sure, but they look alike. Click a photo to leave it out."
+                       : "They look alike and went to the same folder. Click any that don't belong, to leave them out."}>
+      {#snippet actions()}
+        <p class="left" aria-live="polite">{checked ? `${checked} checked, ` : ""}{plural(groups.length + more, "group")} left</p>
+      {/snippet}
+    </Head>
+
+    <div class="answer">
+      {#if !unsure}
+        <button class="btn filed yes" disabled={busy || !ready || !chosen.length} onclick={() => decide(null)}>
+          <Icon name="check" /> {!chosen.length ? "All left out" : out.length ? `Yes, keep ${chosen.length} in ${place}` : `Yes, all ${chosen.length} in ${place}`} <kbd>Enter</kbd>
+        </button>
+      {/if}
+      {#each choices as c, i (c.category)}
+        {#if unsure || i}
+          <button class="btn pick" style:--c={colorOf(c.category)} disabled={busy || !ready || !chosen.length} onclick={() => decide(c.category)}>
+            <b>{i + 1}</b>{label(c.category)}
+          </button>
+        {/if}
+      {/each}
+      <button class="btn quiet" disabled={busy || !ready || !chosen.length} onclick={other}><Icon name="folder" size={18} /> Another folder… <kbd>M</kbd></button>
+      <button class="btn quiet" disabled={busy} onclick={next}>Skip <kbd>S</kbd></button>
+    </div>
+
+    <div class="photos" bind:this={area} bind:clientWidth={width} style:--h="{height}px">
+      {#each group.images as p, i (p.id)}
+        {const isOut = $derived(out.includes(p.id))}
+        {const doubt = $derived(group.doubtful.includes(p.id))}
+        <div class={["photo", { out: isOut, doubt }]} style:--r={shape(p)}>
+          <button class="shot" aria-pressed={!isOut} title={p.name}
+                  aria-label="{p.name}{doubt ? ', look twice' : ''}: {isOut ? 'left out' : 'included'}" onclick={() => toggle(p.id)}>
+            {#if p.missing}<span class="gone">File missing<br />{p.name}</span>
+            {:else}<img src={src(p)} alt="" draggable="false" onload={() => (shown[p.id] = true)} onerror={() => (shown[p.id] = true)} />{/if}
+          </button>
+          {#if isOut}<span class="note">Left out</span>
+          {:else if doubt}<span class="note" title="Photos like this one are mostly in other folders">Look twice</span>{/if}
+          <button class="zoom" aria-label="Open {p.name}" title="Open" onclick={() => { looking = [...group.images]; idx = i; }}><Icon name="full" size={18} /></button>
+        </div>
+      {/each}
+    </div>
+    <div class="ahead" aria-hidden="true">{#each upcoming as p (p.id)}<img src={src(p)} alt="" />{/each}</div>
+  </div>
+{:else if !loading}
+  <Head title={checked ? "Quick check is done" : "No look-alikes to check"} />
+  <div class="empty">
+    <p>{checked ? `You checked ${plural(checked, "photo")}. ` : ""}{app.summary?.unreviewed
+      ? `${plural(app.summary.unreviewed, "photo")} left that ${app.summary.unreviewed === 1 ? "needs" : "need"} a look of ${app.summary.unreviewed === 1 ? "its" : "their"} own.`
+      : "Everything in your library is checked."}</p>
+    {#if app.summary?.unreviewed}
+      <button class="btn primary" onclick={() => app.go({ kind: "todo" })}>Check {app.summary.unreviewed === 1 ? "it" : "them"} one by one</button>
+    {:else}<button class="btn primary" onclick={() => app.go({ kind: "home" })}>Go to your library</button>{/if}
+  </div>
+{/if}
+
+{#if looking.length}
+  <Viewer bind:photos={looking} bind:index={idx} mode="look" title="Quick check" onclose={() => (looking = [])} />
+{/if}
+
+<style>
+  .left { margin: 0; color: var(--dim); }
+  .answer { display: flex; flex-wrap: wrap; gap: var(--s2); margin-bottom: var(--s4); }
+  .yes { min-height: 46px; padding: 0 var(--s5); font-size: var(--t-lg); }
+  .answer .btn:not(.yes) { min-height: 46px; }
+  .pick { padding-left: 0; overflow: hidden; }
+  .pick b { display: grid; place-items: center; align-self: stretch; width: 34px; margin-right: 2px; background: var(--c); color: #fff; }
+  .photos { display: flex; flex-wrap: wrap; gap: 8px; }
+  .photo { position: relative; width: calc(var(--r) * var(--h)); max-width: 100%; height: var(--h); }
+  .shot { display: block; width: 100%; height: 100%; padding: 0; border: 0; border-radius: 6px; overflow: hidden; background: var(--sunk); }
+  .shot img { display: block; width: 100%; height: 100%; object-fit: cover; }
+  .doubt .shot { box-shadow: 0 0 0 3px #ffd84d; }
+  .out .shot { box-shadow: inset 0 0 0 2px var(--line); }
+  .out img { opacity: 0.22; }
+  .note { position: absolute; left: 8px; top: 8px; padding: 2px 9px; border-radius: 5px; background: #ffe27a; color: #14181b;
+          font-size: var(--t-sm); font-weight: 600; pointer-events: none; }
+  .out .note { background: var(--ink); color: var(--sheet); }
+  .zoom { position: absolute; right: 6px; bottom: 6px; display: grid; place-items: center; width: 32px; height: 32px; padding: 0; border: 0;
+          border-radius: 6px; background: rgba(12, 14, 16, 0.66); color: #fff; opacity: 0; }
+  .photo:hover .zoom, .zoom:focus-visible { opacity: 1; }
+  @media (hover: none) { .zoom { opacity: 1; } }
+  .gone { display: grid; place-content: center; height: 100%; padding: var(--s2); color: var(--dim); font-size: var(--t-sm); overflow-wrap: anywhere; }
+  .ahead { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
+</style>

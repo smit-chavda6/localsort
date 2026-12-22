@@ -422,6 +422,20 @@ each photo you can:
   another folder. The file really moves on disk, keeping its year folder.
 - **Another folder…** moves it to any folder, or a new one.
 
+**Quick check** is the fast way through a big pile. It shows up to 12 photos at a
+time that look alike *and* went to the same folder. Click any that don't belong,
+then press <kbd>Enter</kbd> once for the rest. Photos you leave out stay in
+**To check**. Look-alikes LocalSort wasn't sure about are grouped too: pick a
+folder once for all of them. <kbd>S</kbd> skips a group and <kbd>Z</kbd> brings the
+last one back.
+
+A **Look twice** mark means that most of a photo's closest look-alikes are in
+other folders. It's a hint, not a guarantee, so do glance at every photo. On a
+test set of 216 labelled photos, 181 of the 203 that were filed fell into 31
+groups. 23 of those 181 were in the wrong subfolder (5 in the wrong main folder):
+21 made up at least half of their group, and 2 were hidden in a mostly right
+one. The mark caught 10 of the 23, and also marked 12 that were right.
+
 **It learns from you.** Every photo you confirm or move becomes an example.
 When a later photo is nearly identical to one of them (an edited copy, a burst
 shot, a re-save), it goes where you put the original, and the sort output says

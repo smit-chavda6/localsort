@@ -99,10 +99,11 @@
 <dialog bind:this={keysDlg} onclose={() => (app.keysOpen = false)} aria-labelledby="keys-title">
   <h2 id="keys-title">Keyboard shortcuts</h2>
   <dl class="keys">
-    <dt><kbd>Enter</kbd></dt><dd>Right folder: keep it there</dd>
+    <dt><kbd>Enter</kbd></dt><dd>Right folder: keep it there (in Quick check, the whole group)</dd>
     <dt><kbd>1</kbd> to <kbd>9</kbd></dt><dd>Move it to that folder</dd>
     <dt><kbd>M</kbd></dt><dd>Move it to another folder</dd>
     <dt><kbd>←</kbd> <kbd>→</kbd></dt><dd>Previous or next photo</dd>
+    <dt><kbd>S</kbd></dt><dd>Skip this group in Quick check</dd>
     <dt><kbd>X</kbd></dt><dd>Move to trash</dd>
     <dt><kbd>Z</kbd></dt><dd>Undo the last decision</dd>
     <dt><kbd>T</kbd></dt><dd>Show the text read from the photo</dd>

@@ -80,7 +80,8 @@ interface BatchResult {
 }
 export type BatchAction = "file" | "trash" | "restore" | "sharp" | "lock";
 
-export async function batch(action: BatchAction, ids: number[], category: string | null = null): Promise<boolean> {
+export async function batch(action: BatchAction, ids: number[], category: string | null = null,
+                            onundo?: () => void): Promise<boolean> {
   if (!ids.length) return false;
   try {
     const r = await api<BatchResult>("api/batch", { action, ids, ...(category ? { category } : {}) });
@@ -96,7 +97,7 @@ export async function batch(action: BatchAction, ids: number[], category: string
       app.notify(`${said}. ${plural(r.failed.length, "photo")} couldn't be changed: ${r.failed[0].error}`, { error: true });
     } else {
       app.notify(said, {
-        undo: back ? { label: said.charAt(0).toLowerCase() + said.slice(1), run: async () => { await api("api/batch", back); } } : undefined,
+        undo: back ? { label: said.charAt(0).toLowerCase() + said.slice(1), run: async () => { await api("api/batch", back); onundo?.(); } } : undefined,
       });
     }
     await app.changed(r.summary);

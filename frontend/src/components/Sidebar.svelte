@@ -67,6 +67,7 @@
   <div class="group">
     {@render item("home", "Home", undefined, { kind: "home" })}
     {@render item("check", "To check", s?.unreviewed, { kind: "todo" })}
+    {@render item("quick", "Quick check", undefined, { kind: "quick" })}
     {@render item("photos", "All photos", s?.total, { kind: "all" })}
   </div>
 

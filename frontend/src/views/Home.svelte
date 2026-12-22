@@ -6,14 +6,17 @@
   import { colorOf } from "../lib/colors";
   import { shell } from "../lib/shell.svelte";
   import { app } from "../lib/state.svelte";
-  import type { LibraryFolder } from "../lib/types";
+  import type { LibraryFolder, QuickGroups } from "../lib/types";
 
   // The whole library at a glance: one band of colour per folder, then the folders.
   let folders = $state<LibraryFolder[] | null>(null);
   $effect(() => {
     void app.version;
     api<{ folders: LibraryFolder[] }>("api/library").then((r) => (folders = r.folders)).catch((e) => app.fail(e));
+    api<QuickGroups>("api/quick").then((r) => (quick = r)).catch(() => {});
   });
+  /** Look-alikes that can be confirmed a group at a time. */
+  let quick = $state<QuickGroups | null>(null);
   const s = $derived(app.summary);
   const real = $derived(folders?.filter((f) => f.name !== s?.review_folder) ?? []);
   const unsure = $derived(folders?.find((f) => f.name === s?.review_folder));
@@ -47,8 +50,16 @@
 {#if s && total}
   <ul class="todo">
     {#if s.unreviewed}
-      <li><button class="btn primary big" onclick={() => app.go({ kind: "todo" })}>Check {plural(s.unreviewed, "photo")}</button>
-        <span>LocalSort learns from every one you correct.</span></li>
+      <li>
+        {#if quick?.total}
+          <button class="btn primary big" onclick={() => app.go({ kind: "quick" })}><Icon name="quick" /> Quick check</button>
+          <button class="btn quiet big" onclick={() => app.go({ kind: "todo" })}>One by one</button>
+          <span>{plural(s.unreviewed, "photo")} to check, {quick.photos} of them in {plural(quick.total, "group")} of look-alikes.</span>
+        {:else}
+          <button class="btn primary big" onclick={() => app.go({ kind: "todo" })}>Check {plural(s.unreviewed, "photo")}</button>
+          <span>LocalSort learns from every one you correct.</span>
+        {/if}
+      </li>
     {/if}
     {#if s.duplicates.groups}
       <li><button class="btn quiet" onclick={() => app.go({ kind: "duplicates" })}><Icon name="copies" size={18} />

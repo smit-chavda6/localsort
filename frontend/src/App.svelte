@@ -10,6 +10,7 @@
   import People from "./views/People.svelte";
   import PersonView from "./views/PersonView.svelte";
   import PhotoSet from "./views/PhotoSet.svelte";
+  import QuickCheck from "./views/QuickCheck.svelte";
   import Review from "./views/Review.svelte";
   import Search from "./views/Search.svelte";
   import Settings from "./views/Settings.svelte";
@@ -86,6 +87,8 @@
         <Home />
       {:else if v.kind === "todo"}
         <Review />
+      {:else if v.kind === "quick"}
+        <QuickCheck />
       {:else if v.kind === "all"}
         <PhotoSet title="All photos" mode="library" load={loadAll} exportParams={new URLSearchParams()}>
           {#snippet empty()}<div class="empty"><p>No photos yet. Choose “Add photos” to sort some.</p></div>{/snippet}
