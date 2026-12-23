@@ -1,0 +1,10 @@
+phrases.npz    Fingerprints of LocalSort's own folder descriptions (packaging/make_phrases.py).
+world.json.gz  Land, lakes, borders and city labels: Natural Earth (naturalearthdata.com), public domain.
+places.npz     Towns: GeoNames (geonames.org), licensed CC BY 4.0
+               (creativecommons.org/licenses/by/4.0), repacked. Large cities: Natural Earth.
+tuning.npz     One vector per folder, learned from the fingerprints of 6,165 labelled photos
+               (packaging/make_tuning.py). No photo is included. Photo sets: Places365,
+               Food-101, Caltech-256, WIDER FACE, Flickr30k, LFW, Oxford-IIIT Pet, Stanford
+               Cars, FUNSD, and public receipt and website screenshot sets. Several of
+               these allow research and non-commercial use only: check their terms before
+               selling LocalSort.

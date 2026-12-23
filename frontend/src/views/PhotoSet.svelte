@@ -12,6 +12,7 @@
   import { batch, type BatchAction } from "../lib/actions";
   import { plural } from "../lib/api";
   import { mainOf } from "../lib/folders";
+  import { dayName } from "../lib/moments";
   import { shell } from "../lib/shell.svelte";
   import { app } from "../lib/state.svelte";
   import type { Photo } from "../lib/types";
@@ -19,10 +20,12 @@
   // A list of photos in rows. Opening one shows it in the viewer; ticking some
   // brings up what you can do with all of them.
   let {
-    title, lede = "", folder = null, load, mode, exportParams = null, caption, tools, empty,
+    title, lede = "", folder = null, load, mode, exportParams = null, caption, tools, empty, by = "auto",
   }: {
     title: string; lede?: string; folder?: string | null; load: () => Promise<Photo[]>; mode: Mode;
     exportParams?: URLSearchParams | null; caption?: (p: Photo) => string; tools?: Snippet; empty?: Snippet;
+    /** Headings: by day (inside one month), or by month or year when that suits. */
+    by?: "auto" | "day";
   } = $props();
 
   let photos = $state<Photo[]>([]);
@@ -66,6 +69,15 @@
     const list = photos.slice(0, shown);
     const plain = [{ key: "", start: 0, list }];
     if (!sortable || !["new", "old"].includes(chosen.order)) return plain;
+    if (by === "day") {
+      const out: typeof plain = [];
+      for (const [i, p] of list.entries()) {
+        const key = p.taken ? dayName(p.taken) : "No date";
+        if (out.at(-1)?.key !== key) out.push({ key, start: i, list: [] });
+        out.at(-1)!.list.push(p);
+      }
+      return out;
+    }
     for (const [len, form] of [[7, { month: "long", year: "numeric" }], [4, { year: "numeric" }]] as const) {
       const keys = new Set(photos.map((p) => (p.taken ?? "").slice(0, len)));
       if (keys.size < 2 || photos.length / keys.size < 7) continue;

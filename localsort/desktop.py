@@ -425,6 +425,22 @@ class Shell:
         job.detail = ""
         job.result = {**counts, "stopped": job.stopping, "new_folders": sorted(new_folders), "missing": missing}
 
+    def _refile(self, job: Job) -> None:
+        from .organizer import Index, refile_unchecked
+
+        if not self.model_ready():
+            self._download(job)
+        job.step, job.unit, job.done, job.total = "Sorting unchecked photos again", "photos", 0, 0
+
+        def progress(done, total):
+            job.done, job.total = done, total
+
+        with self._sort_lock:
+            moved = refile_unchecked(self.app.dest, Index(self.app.dest), self.classifier(),
+                                     self._options(), progress, lambda: job.stopping)
+        job.step = "Done"
+        job.result = {"moved": len(moved), "before": moved, "stopped": job.stopping}
+
     # --- watching -------------------------------------------------------------
     def restart_watching(self) -> None:
         self.stop_watching()
@@ -520,7 +536,7 @@ class Shell:
     def do_stop(self, body: dict) -> dict:
         """Stop the running sort or scan after the photos it's working on."""
         job = self.job
-        if job and job.state == "running" and job.kind in ("sort", "faces", "text"):
+        if job and job.state == "running" and job.kind in ("sort", "faces", "text", "refile"):
             job.stopping = True
             self.watch_paused = job.kind == "sort"
         return None
@@ -571,6 +587,13 @@ class Shell:
             if not sources:
                 raise ValueError("Add a photo folder in Settings first.")
         self.start_job("sort", "Sorting photos", lambda job: self._sort(job, sources))
+        return None
+
+    def do_refile(self, body: dict) -> dict:
+        """Sort the photos you haven't checked again, with the current sorter."""
+        if self.app is None:
+            raise ValueError("Choose your photos first.")
+        self.start_job("refile", "Sorting again", self._refile)
         return None
 
     def do_download(self, body: dict) -> dict:

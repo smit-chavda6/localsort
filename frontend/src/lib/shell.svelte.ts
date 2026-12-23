@@ -7,7 +7,7 @@ import { folderLabel } from "./folders";
 
 export interface Job {
   id: string;
-  kind: "sort" | "download" | "faces" | "text" | "export";
+  kind: "sort" | "download" | "faces" | "text" | "export" | "refile";
   title: string;
   state: "running" | "done" | "failed";
   step: string;
@@ -23,6 +23,7 @@ export interface Job {
     stopped?: boolean; found?: number;
     faces?: number; people?: number; scanned?: number;
     saved?: string; photos?: number;
+    moved?: number; before?: { id: number; category: string; to: string }[];
   };
   error: string | null;
 }
@@ -115,6 +116,11 @@ class Shell {
       if (r.errors) parts.push(`${r.errors} couldn't be opened`);
       if (r.missing?.length) parts.push(`couldn't find ${r.missing.join(", ")}`);
       app.notify(parts.join("; "));
+    } else if (job.kind === "refile") {
+      const before = r.before ?? [];
+      if (!before.length) { app.notify("Every photo is already where LocalSort would put it"); return; }
+      app.notify(`Moved ${before.length} photo${before.length === 1 ? "" : "s"} to a better folder`,
+        { undo: { label: "sorted again", run: async () => { await api("api/batch", { action: "undo", items: before }); } } });
     } else if (job.kind === "faces") {
       app.notify(`Checked ${r.scanned ?? 0} photos for faces`);
     } else if (job.kind === "text") {

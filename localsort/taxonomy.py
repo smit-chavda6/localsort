@@ -1,8 +1,13 @@
 """The folder list: main folders, each with subfolders.
 
 Each subfolder is described by a few short phrases. The AI compares a photo with
-every phrase; a subfolder scores as its best-matching phrase, and a main folder
-as its best subfolder. Photos are filed as  Main/Sub/Year/photo.jpg.
+every phrase; a subfolder scores halfway between its best-matching phrase and the
+average of its phrases, and a main folder as the total of its subfolders.
+
+After changing a description or template, run  python packaging/make_phrases.py
+(it saves the descriptions' fingerprints so the app starts quickly).
+
+Photos are filed as  Main/Sub/Year/photo.jpg.
 
 Photos that fit none of these well can get a new folder of their own: see
 NEW_FOLDER_IDEAS in discover.py.
@@ -17,21 +22,27 @@ TAXONOMY: dict[str, dict[str, list[str]]] = {
         "Portraits": ["a portrait photo of a person", "a photo of a man", "a photo of a woman",
                       "a head and shoulders photo of a person"],
         "Groups": ["a group photo of friends", "a photo of a group of people posing together",
-                   "a family photo"],
+                   "a family photo",
+                   "several people standing together"],
         "Children": ["a photo of a child", "a photo of a baby", "kids playing"],
     },
     "Events": {
         "Birthdays": ["a birthday party", "a birthday cake with candles"],
         "Weddings": ["a wedding", "a bride and groom", "a wedding ceremony"],
-        "Parties": ["people at a party", "a celebration", "a banquet hall with tables set for a party"],
-        "Concerts": ["a concert", "a band playing music on stage", "a live performance on a stage"],
+        "Parties": ["people at a party", "a celebration", "a banquet hall with tables set for a party",
+                    "people dancing at a party", "a nightclub", "a ballroom"],
+        "Concerts": ["a concert", "a band playing music on stage", "a live performance on a stage",
+                     "a stage with lights", "a musician performing"],
         "Festivals": ["a festival", "a religious festival", "festival lights and decorations"],
     },
     "Food": {
-        "Meals": ["a plate of food", "a dish of food", "a home-cooked meal", "a bowl of food"],
-        "Desserts": ["a dessert", "a cake", "ice cream", "sweets and pastries"],
+        "Meals": ["a plate of food", "a dish of food", "a home-cooked meal", "a bowl of food",
+                  "a meal on a table", "a sandwich", "a salad"],
+        "Desserts": ["a dessert", "a cake", "ice cream", "sweets and pastries",
+                     "pancakes or waffles with syrup", "a slice of cake on a plate"],
         "Drinks": ["a cup of coffee", "a cup of tea", "a drink in a glass", "a cocktail"],
-        "Restaurants": ["the inside of a restaurant", "a cafe", "people eating at a restaurant"],
+        "Restaurants": ["the inside of a restaurant", "a cafe", "people eating at a restaurant",
+                        "a bar with bottles", "a cafeteria with tables", "a pub"],
     },
     "Documents": {
         "Receipts": ["a receipt", "a shopping receipt", "a printed bill with prices"],
@@ -48,18 +59,28 @@ TAXONOMY: dict[str, dict[str, list[str]]] = {
                  "a screenshot of a phone home screen"],
     },
     "Nature": {
-        "Mountains": ["mountains", "a mountain landscape", "snowy mountain peaks"],
-        "Forests": ["a forest", "trees in a forest", "a path through the woods"],
-        "Water": ["a lake", "a river", "a waterfall", "the sea from the shore"],
+        "Mountains": ["mountains", "a mountain landscape", "snowy mountain peaks",
+                      "a mountain valley", "hills in the distance"],
+        "Forests": ["a forest", "trees in a forest", "a path through the woods",
+                    "a rainforest", "a trail through trees"],
+        "Water": ["a lake", "a river", "a waterfall", "the sea from the shore",
+                  "a stream with rocks", "a calm lake at sunset"],
         "Flowers and plants": ["flowers", "a close-up of a flower", "plants and leaves", "a garden"],
-        "Sky": ["a sunset", "a sunrise", "the sky and clouds", "a night sky with stars"],
-        "Fields": ["a grassy field", "a meadow", "farmland", "grass"],
+        "Sky": ["a sunset", "a sunrise", "the sky and clouds", "a night sky with stars",
+                "dark storm clouds", "clouds from above"],
+        "Fields": ["a grassy field", "a meadow", "farmland", "grass",
+                   "a farm field with crops", "a pasture"],
     },
     "Travel": {
-        "Beaches": ["a beach", "a sandy beach by the sea", "the coast"],
-        "Cities": ["a city street", "skyscrapers", "downtown buildings", "a busy city square"],
-        "Landmarks": ["a famous landmark", "a temple", "a castle", "a monument", "a historic building"],
-        "Airports and planes": ["an airport terminal", "an airplane", "the view from a plane window"],
+        "Beaches": ["a beach", "a sandy beach by the sea", "the coast",
+                    "a sunset at the beach", "waves on the shore"],
+        "Cities": ["a city street", "skyscrapers", "downtown buildings", "a busy city square",
+                   "a narrow alley between buildings", "people crossing a street",
+                   "a view over a city", "a tall building"],
+        "Landmarks": ["a famous landmark", "a temple", "a castle", "a monument", "a historic building",
+                      "ancient ruins", "a palace"],
+        "Airports and planes": ["an airport terminal", "an airplane", "the view from a plane window",
+                                "the inside of an airplane cabin", "a plane on a runway"],
         "Hotels": ["a hotel room", "a hotel lobby", "a resort with a pool"],
     },
     "Pets": {
@@ -72,18 +93,23 @@ TAXONOMY: dict[str, dict[str, list[str]]] = {
         "Wildlife": ["a wild animal", "an animal at the zoo", "a horse", "a cow", "an elephant"],
     },
     "Vehicles": {
-        "Cars": ["a car", "a car parked on a street", "a car on the road"],
+        "Cars": ["a car", "a car parked on a street", "a car on the road",
+                 "a car park full of cars", "a car show"],
         "Bikes": ["a bicycle", "a motorbike", "a scooter"],
-        "Trains and buses": ["a train", "a bus", "a tram"],
-        "Boats": ["a boat", "a ship", "a sailing boat"],
+        "Trains and buses": ["a train", "a bus", "a tram",
+                             "a train station platform", "an underground station", "the inside of a bus or train"],
+        "Boats": ["a boat", "a ship", "a sailing boat",
+                  "a harbour with boats", "the deck of a boat"],
     },
     "Home": {
-        "Rooms": ["a bedroom", "a kitchen", "a living room", "the inside of a house"],
+        "Rooms": ["a bedroom", "a kitchen", "a living room", "the inside of a house",
+                  "a dining room"],
         "Furniture": ["a sofa", "a table and chairs", "furniture"],
     },
     "Sports": {
         "Sports": ["people playing a sport", "a sports match", "a stadium", "a football game",
-                   "a cricket match"],
+                   "a cricket match",
+                   "a sports field", "a basketball court", "a baseball stadium"],
         "Fitness": ["a gym", "people exercising", "running", "yoga"],
     },
     "Art": {
@@ -92,7 +118,8 @@ TAXONOMY: dict[str, dict[str, list[str]]] = {
     },
 }
 
-TEMPLATES = ["a photo of {}.", "{}."]
+TEMPLATES = ["a photo of {}.", "{}.", "a picture of {}.",
+             "a snapshot of {} taken with a phone.", "this is a photo of {}."]
 
 
 def phrases(text: str) -> list[str]:

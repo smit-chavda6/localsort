@@ -77,6 +77,10 @@ export type View =
   | { kind: "todo" }
   | { kind: "quick" }
   | { kind: "all" }
+  | { kind: "map" }
+  | { kind: "timeline" }
+  /** Photos chosen on the map or the timeline. */
+  | { kind: "some"; title: string; lede: string; ids: number[]; from: "map" | "timeline"; month?: string }
   | { kind: "folder"; name: string }
   | { kind: "search"; query: string }
   | { kind: "duplicates" }

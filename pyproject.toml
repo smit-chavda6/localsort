@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "localsort"
-version = "0.15.0"
+version = "0.16.0"
 description = "Private, offline image categorizer: sorts photos into smart folders on your own device."
 requires-python = ">=3.10"
 dependencies = [
@@ -39,6 +39,7 @@ packages = ["localsort", "localsort.web"]
 
 [tool.setuptools.package-data]
 # Built from frontend/ by `npm run build`; committed so users don't need Node.js.
+"localsort" = ["data/*"]
 "localsort.web" = ["*.html", "assets/*", "fonts/*"]
 
 [tool.pytest.ini_options]

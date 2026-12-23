@@ -17,6 +17,7 @@ import io
 import json
 import re
 import secrets
+import sqlite3
 import threading
 import webbrowser
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
@@ -33,6 +34,7 @@ from .organizer import (
 )
 from .ocr import OCR_CATEGORIES, get_reader, snippet
 from .picture_search import PictureSearch
+from .places import date_taken, name_of, position
 from .quality import DEFAULT_BLUR_THRESHOLD
 from .vault import Vault, VaultError
 from . import faces as face_data
@@ -84,6 +86,7 @@ class ReviewApp:
         self._groups: list[dict] | None = None  # duplicate groups, cached until a change
         self.pictures = PictureSearch(clip) if clip is not None else None
         self._data_version = None
+        self._dating = False  # reading dates and places of an older library
         self.vault = Vault(self.dest)
         self._open_vault = None  # OpenVault while unlocked; private key in memory only
         self._vault_used = 0.0
@@ -512,6 +515,70 @@ class ReviewApp:
                 items = self.index.list_images()
         return [self._public(i) for i in items]
 
+    def some(self, ids: list[int]) -> list[dict]:
+        """These photos, in this order; ones no longer in the library are left out."""
+        with self.lock:
+            items = [self.index.get(i) for i in ids[:5000]]
+        return [self._public(i) for i in items if i and i["action"] in ("copied", "moved")]
+
+    # --- map and timeline ---------------------------------------------------
+    def moments(self) -> dict:
+        """When and where every photo was taken, in a compact form.
+
+        photos: [id, date, date is a guess, private, main folder no., place no. or
+        -1, lat, lon]. Private photos (Documents, Screenshots, unsure) are never
+        used as a cover."""
+        with self.lock:
+            self._sync()
+            rows = self.index.db.execute(
+                "SELECT id, taken, dated, category, lat, lon, sharpness, blur_ok FROM images"
+                " WHERE action IN ('copied','moved') ORDER BY taken, id").fetchall()
+            waiting = len(self.index.undated())
+        if waiting:
+            self._read_dates_and_places()
+        photos, places, mains = [], {}, {}
+        for image_id, taken, dated, cat, lat, lon, sharp, blur_ok in rows:
+            main = cat.split("/", 1)[0]
+            private = (main == REVIEW_FOLDER or is_sensitive(main) or main in OCR_CATEGORIES
+                       or (sharp is not None and sharp < self.blur_threshold and not blur_ok))
+            place = -1
+            if lat is not None and lon is not None:
+                n = name_of(lat, lon)
+                place = places.setdefault((n["town"], n["region"], n["country"]), len(places))
+            photos.append([image_id, (taken or "")[:16], int(dated == "file"), int(private),
+                           mains.setdefault(main, len(mains)), place, lat, lon])
+        return {"photos": photos, "mains": list(mains), "waiting": waiting,
+                "places": [dict(zip(("town", "region", "country"), k)) for k in places]}
+
+    def _read_dates_and_places(self) -> None:
+        """Libraries sorted before v0.16: read them from the photos, in the background."""
+        with self.lock:
+            if self._dating:
+                return
+            self._dating = True
+            todo = self.index.undated()
+
+        def work():
+            try:
+                for n, (image_id, path) in enumerate(todo, 1):
+                    when, how, at = None, "file", None
+                    try:
+                        with Image.open(path) as im:
+                            when, how = date_taken(Path(path), im)
+                            at = position(im)
+                    except Exception:
+                        pass  # missing or damaged: keep the date it has
+                    with self.lock:
+                        self.index.set_when_where(image_id, when if how != "file" else None, how, at)
+                        if n % 50 == 0 or n == len(todo):
+                            self.index.commit()
+            except sqlite3.Error:
+                pass  # the library was closed meanwhile; it continues next time
+            finally:
+                self._dating = False
+
+        threading.Thread(target=work, daemon=True).start()
+
     def _public(self, item: dict) -> dict:
         path = Path(item["dest"])
         top = sorted(item["scores"].items(), key=lambda kv: -kv[1])[:3]
@@ -762,6 +829,11 @@ def make_handler(app: ReviewApp, port_ref: dict, control=None):
                     return self._json(200, app.summary())
                 if rest == "api/library":
                     return self._json(200, app.library())
+                if rest == "api/moments":
+                    return self._json(200, app.moments())
+                if rest == "api/world":  # the map: part of LocalSort, not fetched from anywhere
+                    data = resources.files("localsort").joinpath("data", "world.json.gz").read_bytes()
+                    return self._send(200, data, "application/json", {"Content-Encoding": "gzip"})
                 if rest == "api/quick":  # how many there are; POST gets the groups
                     return self._json(200, app.quick(count_only=True))
                 if rest == "api/search":
@@ -881,6 +953,12 @@ def make_handler(app: ReviewApp, port_ref: dict, control=None):
                     if not isinstance(skip, list) or not all(type(i) is int for i in skip):
                         return self._error(400, "skip must be a list of photo ids")
                     return self._json(200, app.quick(skip))
+                # api/some {ids}: these photos (a month, or a spot on the map)
+                if rest == "api/some":
+                    ids = body.get("ids")
+                    if not isinstance(ids, list) or not all(type(i) is int for i in ids):
+                        return self._error(400, "ids must be a list of photo ids")
+                    return self._json(200, {"images": app.some(ids)})
                 if rest == "api/faces/forget":
                     return self._json(200, {"deleted": app.forget_faces(), "summary": app.summary()})
                 # api/vault/unlock {passphrase} | passphrase {new, passphrase|recovery_key} | lock

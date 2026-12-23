@@ -106,6 +106,14 @@ colour, and that colour follows it through the whole app.
 - **Many at once**: tick photos (Shift-click for a range, Ctrl+A for all), then
   move, confirm, lock or trash them together, or drag them onto a folder on the
   left. Everything has **Undo** (<kbd>Z</kbd>).
+- **Map**: where your photos were taken, on a world map that is part of
+  LocalSort. Click a pin or a place for its photos, or drag along the dates
+  below to see one trip. There are no streets, and names are of the nearest
+  town. Photos only appear if they say where they were taken; chat apps usually
+  remove that, and so do screenshots and scans.
+- **Timeline**: every month at a glance; click one for its photos day by day.
+  Dates come from the photo, else from a file name like `IMG_20240312`, else
+  from the file.
 - **Another folder…** (<kbd>M</kbd>): type a few letters to find a folder, or a
   new name to create one.
 - **Add photos**: check your photo folders now, or sort another folder once.
@@ -113,6 +121,9 @@ colour, and that colour follows it through the whole app.
   **Stop** ends a sort at any time; what's done stays done.
 - **Settings**: photo folders, copy or move, light or dark, reading text in all
   photos, face data, and where the library is.
+- **Sort unchecked photos again** (in Settings): after an update that sorts
+  better, moves the photos you haven't checked to better folders. It can be
+  undone, and photos you checked stay where they are.
 - **Locked folder**: set it up with a passphrase; the recovery key is shown
   once, to write down. You can change the passphrase there too.
 - **Cloud warning**: LocalSort never uploads anything, but OneDrive, Dropbox,
@@ -431,15 +442,19 @@ last one back.
 
 A **Look twice** mark means that most of a photo's closest look-alikes are in
 other folders. It's a hint, not a guarantee, so do glance at every photo. On a
-test set of 216 labelled photos, 181 of the 203 that were filed fell into 31
-groups. 23 of those 181 were in the wrong subfolder (5 in the wrong main folder):
-21 made up at least half of their group, and 2 were hidden in a mostly right
-one. The mark caught 10 of the 23, and also marked 12 that were right.
+test set of 216 labelled photos, 188 of the 213 that were filed fell into groups.
+30 of those 188 were in the wrong subfolder: 26 made up at least half of their
+group, and 4 were hidden in a mostly right one. The mark caught 15 of the 30, and
+also marked 10 that were right.
 
 **It learns from you.** Every photo you confirm or move becomes an example.
 When a later photo is nearly identical to one of them (an edited copy, a burst
 shot, a re-save), it goes where you put the original, and the sort output says
-`(learned from your reviews)`. Unrelated photos are not affected.
+`(learned from your reviews)`. It also learns
+habits: once you've moved two photos from one folder to the same other folder,
+new photos that look clearly more like those than like the ones you left go there
+too. This is cautious on purpose: in a simulation it caught 6% of such photos
+after two moves and 20% after three, and moved at most 1 in 100 others wrongly.
 
 **Still private:** the page is served by LocalSort itself on `127.0.0.1`, so
 other devices on your network can't reach it. The link contains a random
@@ -602,7 +617,10 @@ and files photos like it there in later sorts.
 
 1. The SigLIP model turns each image, and each folder's descriptions, into a
    fingerprint of 768 numbers.
-2. Each folder scores by its closest description. The main folder's score is
+2. Each folder scores by how well its descriptions match, corrected by what
+   6,165 labelled example photos taught about the built-in folders. Only one
+   small list of numbers per folder comes with LocalSort, no photos; the photo
+   sets are listed in `localsort/data/SOURCES.txt`. The main folder's score is
    the total of its subfolders, so "Travel" can be clear even when it's unsure
    between Beaches and Landmarks. Below 50% sure, the photo goes to `_Review`.
 3. Photos with lots of text are checked with OCR, so a receipt photographed on
@@ -612,14 +630,17 @@ and files photos like it there in later sorts.
    main folder only happens when the sorter was under 60% sure, and nothing is
    ever moved out of Documents or Screenshots this way.
 5. Your past corrections win over all of this.
-6. The date comes from the photo's EXIF data, or else the file date; the file
+6. The date comes from the photo's EXIF data, or else its file name, or else the
+   file date; the file
    is copied (or moved) to `Main/Sub/Year/` and recorded in the local index.
 
-**How well it sorts,** measured on 216 everyday photos with known answers:
-96% of filed photos land in the right main folder and 85% in the right
-subfolder; 6% go to `_Review`. Of 69 photos that fit none of the folders, 38
-got a new folder (33 of those the right subject), while photos that did fit
-were almost never moved (1 of 216).
+**How well it sorts,** measured on 646 varied photos that were not used to tune
+it: 78% go to the right subfolder, 15% to a wrong one and 7% to `_Review`. Before
+version 0.16 that was 68%, 17% and 15%. Of the photos it files, 84% are in the
+right subfolder and 90% in the right main folder. On 340 photos of subjects that
+only get a folder when needed (like Snow or Schools), 70% end up right. Your own
+photos may do better or worse. An older figure here, 85% in the right subfolder,
+came from a small, easier set with some doubtful labels.
 
 ## Tests
 
@@ -632,6 +653,6 @@ python -m pytest -q
 Built so far: auto-categorization, smart folders, local-only mode, review
 screen that learns from corrections, duplicate and blur detection with a
 recoverable trash, on-device OCR with text search, search by what's in the
-picture, watch folders, an encrypted locked folder, on-device face grouping,
+picture, an offline map and timeline, watch folders, an encrypted locked folder, on-device face grouping,
 ZIP export with location removal. A cloud mode, if ever added,
 will be opt-in per folder and off by default.

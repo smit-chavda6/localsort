@@ -7,6 +7,7 @@
   import Duplicates from "./views/Duplicates.svelte";
   import Home from "./views/Home.svelte";
   import Locked from "./views/Locked.svelte";
+  import MapView from "./views/MapView.svelte";
   import People from "./views/People.svelte";
   import PersonView from "./views/PersonView.svelte";
   import PhotoSet from "./views/PhotoSet.svelte";
@@ -15,6 +16,8 @@
   import Search from "./views/Search.svelte";
   import Settings from "./views/Settings.svelte";
   import Setup from "./views/Setup.svelte";
+  import Timeline from "./views/Timeline.svelte";
+  import Icon from "./components/Icon.svelte";
   import { label } from "./lib/actions";
   import { api, bytes, plural } from "./lib/api";
   import { mainOf } from "./lib/folders";
@@ -50,6 +53,11 @@
   // One loader per folder, so a list reloads when it should and not on every change around it.
   const loadFolder = $derived(v.kind === "folder" ? images(`view=category&category=${encodeURIComponent(v.name)}`) : null);
   const loadAll = images("view=all");
+  const loadSome = $derived.by(() => {
+    if (v.kind !== "some") return null;
+    const ids = $state.snapshot(v.ids);
+    return () => api<{ images: Photo[] }>("api/some", { ids }).then((r) => r.images);
+  });
   const loadBlurry = list("api/blurry");
   const loadTrash = list("api/trash");
   const siblings = $derived.by(() => {
@@ -93,6 +101,15 @@
         <PhotoSet title="All photos" mode="library" load={loadAll} exportParams={new URLSearchParams()}>
           {#snippet empty()}<div class="empty"><p>No photos yet. Choose “Add photos” to sort some.</p></div>{/snippet}
         </PhotoSet>
+      {:else if v.kind === "map"}
+        <MapView />
+      {:else if v.kind === "timeline"}
+        <Timeline />
+      {:else if v.kind === "some" && loadSome}
+        <button class="btn link back" onclick={() => app.go({ kind: v.from })}><Icon name="back" size={16} /> {v.from === "map" ? "Map" : "Timeline"}</button>
+        {#key v.ids}
+          <PhotoSet title={v.title} lede={v.lede} mode="library" load={loadSome} by={v.month ? "day" : "auto"} />
+        {/key}
       {:else if v.kind === "folder" && loadFolder}
         {#key v.name}
           <PhotoSet title={label(v.name)} folder={v.name} mode="library" load={loadFolder}
@@ -150,6 +167,7 @@
   .shell { display: grid; grid-template-columns: 264px minmax(0, 1fr); height: 100vh; }
   main { min-width: 0; height: 100vh; overflow-y: auto; background: var(--sheet); outline: none; }
   .page { padding: var(--s4) var(--s6) var(--s7); }
+  .back { gap: var(--s1); margin-bottom: var(--s3); }
   .tools { margin-bottom: var(--s4); }
   .subs { display: flex; flex-wrap: wrap; gap: 6px; margin: calc(-1 * var(--s2)) 0 var(--s4); }
   .subs button { min-height: 34px; padding: 0 var(--s3); border: 0; border-radius: 8px; background: var(--sunk); }

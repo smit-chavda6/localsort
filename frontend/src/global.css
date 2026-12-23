@@ -26,6 +26,7 @@
   --dim: #56606a;
   --danger: #b3261e;
   --warn: #8a5200;
+  --sea: #d9e0e4; --land: #fbfcfc; --border: #aab4ba; --map-ink: #3d474e;
   --shadow: 0 10px 34px rgba(20, 28, 34, 0.2);
 
   --s1: 4px; --s2: 8px; --s3: 12px; --s4: 16px; --s5: 24px; --s6: 36px; --s7: 56px;
@@ -43,6 +44,7 @@
   --dim: #a7b0b6;
   --danger: #ff9187;
   --warn: #f0b968;
+  --sea: #131516; --land: #33393d; --border: #5a636a; --map-ink: #d5dbdf;
   --shadow: 0 10px 34px rgba(0, 0, 0, 0.55);
   color-scheme: dark;
 }

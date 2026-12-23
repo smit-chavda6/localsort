@@ -15,6 +15,7 @@ WIN = sys.platform == "win32"
 
 datas = [
     (str(ROOT / "localsort" / "web"), "localsort/web"),
+    (str(ROOT / "localsort" / "data"), "localsort/data"),  # folder words, map, places
     (str(BUILD / "models"), "models"),  # SigLIP + face models: no download needed
 ]
 # OCR models and settings; it also imports its parts from their folder by name.

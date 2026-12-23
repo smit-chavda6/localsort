@@ -65,6 +65,8 @@
         <span><b>Move</b> photos into the library, to save space</span></label>
       <label class="check"><input type="checkbox" checked={s.settings.new_folders} onchange={(e) => save({ new_folders: e.currentTarget.checked })} />
         <span>Make new folders for photos that fit none of the others</span></label>
+      <p>After an update that sorts better, or once you've corrected some photos, sort the rest again. Photos you checked, and documents and screenshots, stay where they are.</p>
+      <button class="btn quiet" disabled={shell.busy || !s.library} onclick={() => run("refile")}>Sort unchecked photos again</button>
     </div>
   </section>
 

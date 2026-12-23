@@ -1,9 +1,8 @@
 """On-device image model: SigLIP base (patch 16, 224 px), ONNX, quantized.
 
 Chosen by measurement: on 216 real labelled photos it put 93% in the right main
-folder and 83% in the right subfolder, against 83% / 69% for the CLIP B/32
-model LocalSort used before (and it beat CLIP B/16 and the much larger CLIP
-L/14 too). See docs in the README.
+folder, against 83% for the CLIP B/32 model LocalSort used before (and it beat
+CLIP B/16 and the much larger CLIP L/14 too).
 
 Runs entirely on this computer's CPU with ONNX Runtime. No image, fingerprint
 or result is ever sent anywhere.
@@ -15,6 +14,7 @@ import hashlib
 import json
 import os
 from dataclasses import dataclass, field
+from functools import lru_cache
 from pathlib import Path
 
 import numpy as np
@@ -43,8 +43,8 @@ IMAGE_SIZE = 224
 CONTEXT_LENGTH = 64   # SigLIP was trained on text padded to exactly 64 tokens
 PAD_ID = 1            # SigLIP pads with </s>
 # Softmax temperature for turning similarities into confidences across folders.
-# Calibrated on the labelled photos (see calibrate notes in the README).
-LOGIT_SCALE = 80.0
+# Chosen on labelled photos: higher files more photos but gets more of them wrong.
+LOGIT_SCALE = 75.0
 
 
 def bundled_models() -> Path | None:
@@ -170,11 +170,59 @@ class ImageModel:
         return _normalize(out.astype(np.float32))
 
 
+PHRASES_FILE = Path(__file__).parent / "data" / "phrases.npz"
+_phrases: dict[str, np.ndarray] | None = None
+
+
+def known_phrases() -> dict[str, np.ndarray]:
+    """Ready-made fingerprints of the built-in descriptions, so starting a sort
+    doesn't spend many seconds on them. Empty if they're for another model or
+    other templates (they're then computed as usual)."""
+    global _phrases
+    if _phrases is None:
+        from .taxonomy import TEMPLATES
+
+        _phrases = {}
+        try:
+            with np.load(PHRASES_FILE, allow_pickle=False) as z:
+                if str(z["model"]) == EMBED_MODEL and list(z["templates"]) == TEMPLATES:
+                    _phrases = dict(zip(z["texts"].tolist(), z["vectors"].astype(np.float32)))
+        except (OSError, KeyError, ValueError):
+            pass
+    return _phrases
+
+
+def builtin_descriptions(folder: str) -> list[str] | None:
+    from .categories import DEFAULT_CATEGORIES
+    from .discover import idea_folders
+
+    return DEFAULT_CATEGORIES.get(folder) or idea_folders().get(folder)
+
+
+TUNING_FILE = Path(__file__).parent / "data" / "tuning.npz"
+
+
+@lru_cache(maxsize=1)
+def known_tuning() -> tuple[np.ndarray, dict[str, np.ndarray]] | None:
+    """(centre, {folder: shift}): what 6,165 labelled photos taught about the
+    built-in folders. Words alone confuse look-alike folders (a coast is a Beach
+    or Water?); the shift corrects a folder's score by how a photo differs from
+    the average one. Folders without example photos have none and rely on words."""
+    try:
+        with np.load(TUNING_FILE, allow_pickle=False) as z:
+            if str(z["model"]) == EMBED_MODEL:
+                return z["centre"], dict(zip(z["folders"].tolist(), z["shift"].astype(np.float32)))
+    except (OSError, KeyError, ValueError):
+        pass
+    return None
+
+
 class Classifier:
-    """Zero-shot sorting: compares each photo with written descriptions of folders.
+    """Sorts by comparing each photo with written descriptions of folders, plus
+    what labelled photos taught about the built-in ones (known_tuning).
 
     `categories` maps a folder ("Main/Sub" or a flat name) to its descriptions.
-    A folder scores as its best-matching description; a main folder's confidence
+    A folder scores by how well its descriptions match; a main folder's confidence
     is the total of its subfolders' shares, so a main folder with several kinds
     of photo isn't penalised for being split into subfolders."""
 
@@ -195,6 +243,7 @@ class Classifier:
         """Add folders (skipping ones it has); returns the names added."""
         from .taxonomy import phrases
 
+        ready = known_phrases() if isinstance(self.model, ImageModel) else {}
         added = [n for n in categories if n not in self.categories and categories[n]]
         rows, owner = [], []
         for name in added:
@@ -202,7 +251,9 @@ class Classifier:
             self.names.append(name)
             self.categories[name] = list(categories[name])
             for desc in categories[name]:
-                e = self.model.embed_text(phrases(desc)).mean(axis=0)
+                e = ready.get(desc)
+                if e is None:
+                    e = self.model.embed_text(phrases(desc)).mean(axis=0)
                 rows.append(e / max(float(np.linalg.norm(e)), 1e-12))
                 owner.append(ci)
         if rows:
@@ -221,11 +272,21 @@ class Classifier:
         return self.model.embed_text(texts)
 
     def folder_similarities(self, emb: np.ndarray) -> np.ndarray:
-        """images x folders: each folder's best-matching description."""
+        """images x folders: halfway between a folder's best-matching description
+        and the average of its descriptions. (Best alone lets one stray phrase
+        decide; the average alone punishes folders that hold varied photos.)"""
         sims = emb @ self.prompt_embeds.T
         out = np.full((len(emb), len(self.names)), -np.inf, dtype=np.float32)
         for ci in range(len(self.names)):
-            out[:, ci] = sims[:, self.owner == ci].max(axis=1)
+            own = sims[:, self.owner == ci]
+            out[:, ci] = (own.max(axis=1) + own.mean(axis=1)) / 2
+        tuning = known_tuning() if isinstance(self.model, ImageModel) else None
+        if tuning:
+            centre, shifts = tuning
+            for ci, name in enumerate(self.names):
+                # Not when you gave a built-in folder your own descriptions.
+                if name in shifts and self.categories[name] == builtin_descriptions(name):
+                    out[:, ci] += (emb - centre) @ shifts[name]
         return out
 
     def classify(self, images: list[Image.Image]) -> list[Prediction]:

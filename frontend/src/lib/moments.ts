@@ -1,0 +1,54 @@
+import { api } from "./api";
+
+/** When and where one photo was taken. */
+export interface Moment {
+  id: number;
+  /** "2024-03-12T10:15", or "" when unknown. */
+  at: string;
+  /** Only the file's own date was known. */
+  guess: boolean;
+  /** Never shown as a cover (documents, screenshots, unsure, blurry). */
+  hidden: boolean;
+  main: string;
+  place: Place | null;
+  lat: number;
+  lon: number;
+}
+export interface Place { town: string; region: string; country: string }
+export interface Moments { all: Moment[]; waiting: number }
+
+type Row = [number, string, number, number, number, number, number | null, number | null];
+
+export async function loadMoments(): Promise<Moments> {
+  const r = await api<{ photos: Row[]; mains: string[]; places: Place[]; waiting: number }>("api/moments");
+  return {
+    waiting: r.waiting,
+    all: r.photos.map(([id, at, guess, hidden, main, place, lat, lon]) => ({
+      id, at, guess: guess === 1, hidden: hidden === 1, main: r.mains[main],
+      place: r.places[place] ?? null, lat: lat ?? 0, lon: lon ?? 0,
+    })),
+  };
+}
+
+export const placeName = (p: Place | null) => (p ? p.town || p.country || "At sea" : "");
+
+const month = new Intl.DateTimeFormat(undefined, { month: "long", year: "numeric" });
+const short = new Intl.DateTimeFormat(undefined, { month: "short" });
+const day = new Intl.DateTimeFormat(undefined, { weekday: "long", day: "numeric", month: "long" });
+const local = (key: string) => new Date(Number(key.slice(0, 4)), Number(key.slice(5, 7) || 1) - 1, Number(key.slice(8, 10) || 1));
+export const monthName = (key: string) => month.format(local(key));
+export const monthShort = (m: number) => short.format(new Date(2023, m, 1));
+export const dayName = (key: string) => day.format(local(key));
+
+/** The photo that stands for a group: a good one from the middle, or none if all are private. */
+export function cover(list: Moment[]): Moment | null {
+  const open = list.filter((m) => !m.hidden);
+  return open[Math.floor(open.length / 2)] ?? null;
+}
+
+/** The places in these photos, most photos first. */
+export function placesIn(list: Moment[]): { place: Place; photos: Moment[] }[] {
+  const by = new Map<Place, Moment[]>();
+  for (const m of list) if (m.place) (by.get(m.place) ?? by.set(m.place, []).get(m.place)!).push(m);
+  return [...by].map(([place, photos]) => ({ place, photos })).sort((a, b) => b.photos.length - a.photos.length);
+}

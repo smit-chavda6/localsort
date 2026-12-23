@@ -25,6 +25,7 @@
 
   function current(view: View): "page" | undefined {
     const v = app.view;
+    if (v.kind === "some") return v.from === view.kind ? "page" : undefined;
     if (view.kind === "people" && v.kind === "person") return "page";
     if (v.kind !== view.kind) return undefined;
     return v.kind === "folder" && view.kind === "folder" && v.name !== view.name ? undefined : "page";
@@ -69,6 +70,8 @@
     {@render item("check", "To check", s?.unreviewed, { kind: "todo" })}
     {@render item("quick", "Quick check", undefined, { kind: "quick" })}
     {@render item("photos", "All photos", s?.total, { kind: "all" })}
+    {@render item("timeline", "Timeline", undefined, { kind: "timeline" })}
+    {@render item("map", "Map", undefined, { kind: "map" })}
   </div>
 
   <h2>Folders</h2>

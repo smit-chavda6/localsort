@@ -19,11 +19,13 @@ from datetime import datetime
 from pathlib import Path
 from typing import Callable, Iterable, Protocol
 
+import numpy as np
 from PIL import Image
 
 from .categories import SENSITIVE_CATEGORIES
-from .model import main_of
-from .learning import ExampleBank, apply_examples, to_blob
+from .model import EMBED_MODEL, main_of
+from .learning import ExampleBank, Habits, apply_examples, apply_habits, to_blob
+from .places import date_taken, position
 from .quality import analyze
 
 IMAGE_EXTS = {".jpg", ".jpeg", ".png", ".webp", ".bmp", ".gif", ".tif", ".tiff"}
@@ -71,7 +73,7 @@ class SortResult:
 class SortOptions:
     move: bool = False
     dry_run: bool = False
-    min_confidence: float = 0.5  # calibrated: 96% of photos above it land in the right folder
+    min_confidence: float = 0.5  # surer than this about the main folder, or it goes to Unsure
     by_month: bool = False
     batch_size: int = 16
     recursive: bool = True
@@ -119,16 +121,8 @@ def _is_within(p: Path, parent: Path) -> bool:
 
 
 def photo_date(path: Path, img: Image.Image | None = None) -> datetime:
-    """Date taken from EXIF if present, else the file's modification time."""
-    try:
-        im = img or Image.open(path)
-        exif = im.getexif()
-        raw = exif.get_ifd(0x8769).get(36867) or exif.get(36867) or exif.get(306)
-        if raw:
-            return datetime.strptime(str(raw).strip()[:19], "%Y:%m:%d %H:%M:%S")
-    except Exception:
-        pass
-    return datetime.fromtimestamp(path.stat().st_mtime)
+    """Date from the photo itself, else its file name, else the file's own date."""
+    return date_taken(path, img)[0]
 
 
 def file_sha256(path: Path) -> str:
@@ -200,6 +194,9 @@ class Index:
             ("no_text", "INTEGER DEFAULT 0"),  # v0.8.1: not a document after all
             ("pixsig", "BLOB"),  # v0.12: 16x16 pixel signature, for duplicates
             ("embed_model", "TEXT"),  # v0.12: which model made the fingerprint
+            ("lat", "REAL"),  # v0.16: where it was taken, for the map; local only
+            ("lon", "REAL"),
+            ("dated", "TEXT"),  # v0.16: how we know the date: photo | name | file
         ):
             if col not in have:
                 self.db.execute(f"ALTER TABLE images ADD COLUMN {col} {decl}")
@@ -253,15 +250,17 @@ class Index:
         self.db.commit()
 
     def add(self, run_id, r: SortResult, sha, scores, taken, embedding=None,
-            quality: dict | None = None) -> int:
+            quality: dict | None = None, at: tuple[float, float] | None = None,
+            dated: str | None = None) -> int:
         from .model import EMBED_MODEL
 
         q = quality or {}
         cur = self.db.execute(
             "INSERT OR REPLACE INTO images(run_id, source, dest, sha256, category, confidence,"
             " scores, taken, sensitive, action, created, embedding, learned,"
-            " sharpness, width, height, size, filed_by_text, no_text, pixsig, embed_model)"
-            " VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
+            " sharpness, width, height, size, filed_by_text, no_text, pixsig, embed_model,"
+            " lat, lon, dated)"
+            " VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
             (
                 run_id, str(r.source), str(r.dest), sha, r.category, r.confidence,
                 json.dumps(scores), taken.isoformat(), int(is_sensitive(r.category)),
@@ -270,6 +269,7 @@ class Index:
                 r.dest.stat().st_size if r.dest and r.dest.exists() else None,
                 int(r.filed_by_text), int(r.no_text), q.get("pixsig"),
                 EMBED_MODEL if embedding is not None else None,
+                *(at or (None, None)), dated,
             ),
         )
         return cur.lastrowid
@@ -344,6 +344,28 @@ class Index:
             (EMBED_MODEL, REVIEW_FOLDER),
         ).fetchall()
         return ExampleBank.from_rows(rows)
+
+    def habits(self) -> Habits | None:
+        """Folders you keep moving photos between."""
+        from .model import EMBED_MODEL
+
+        return Habits.from_rows(self.db.execute(
+            "SELECT embedding, category, CASE WHEN reviewed=1 THEN corrected_from END FROM images"
+            f" WHERE embedding IS NOT NULL AND embed_model=? AND category != ? AND {LIVE}",
+            (EMBED_MODEL, REVIEW_FOLDER)))
+
+    # --- when and where ------------------------------------------------------
+    def undated(self) -> list[tuple[int, str]]:
+        """Photos whose date and place haven't been read yet (sorted before v0.16)."""
+        return self.db.execute(
+            f"SELECT id, dest FROM images WHERE dated IS NULL AND {LIVE} ORDER BY id").fetchall()
+
+    def set_when_where(self, image_id: int, taken: datetime | None, dated: str,
+                       at: tuple[float, float] | None) -> None:
+        # Not if it was locked or trashed in the meantime.
+        self.db.execute(
+            f"UPDATE images SET taken=COALESCE(?, taken), dated=?, lat=?, lon=? WHERE id=? AND {LIVE}",
+            (taken.isoformat() if taken else None, dated, *(at or (None, None)), image_id))
 
     # --- duplicates, blur, trash -------------------------------------------
     def live_with_embeddings(self) -> list[tuple[int, bytes | None, str]]:
@@ -495,10 +517,11 @@ def sort_images(
     if index:
         index.add_run(run.run_id, src, opts.move)
     # Your past corrections in this destination (read-only during a dry run).
-    examples, library_folders = None, {}
+    examples, habits, library_folders = None, None, {}
     if (dest / INDEX_DIR / "index.sqlite").is_file():
         existing_index = index or Index(dest)
         examples, library_folders = existing_index.examples(), existing_index.folders()
+        habits = existing_index.habits()
     from .discover import Discoverer, can_discover
 
     discoverer = None
@@ -549,6 +572,7 @@ def sort_images(
                 qualities.append(None)
         preds = apply_examples(classifier.classify(loaded), examples,
                                [q.get("pixsig") if q else None for q in qualities])
+        preds = apply_habits(preds, habits)
         for p, im, pred, quality in zip(ok_paths, loaded, preds, qualities):
             new_folder = discoverer.suggest(pred) if discoverer else None
             if new_folder:
@@ -588,7 +612,7 @@ def sort_images(
                         confidence = alt[1]
                         category = alt[0] if confidence >= opts.min_confidence else REVIEW_FOLDER
                         no_text = True
-            taken = photo_date(p, im)
+            taken, dated = date_taken(p, im)
             folder = target_folder(dest, category, taken, opts.by_month)
             r = SortResult(p, folder / p.name, category, confidence, "planned",
                            learned=learned, filed_by_text=filed_by_text, no_text=no_text,
@@ -610,7 +634,8 @@ def sort_images(
                             shutil.copy2(p, r.dest)
                             r.action = "copied"
                         new_id = index.add(run.run_id, r, sha, pred.scores, taken,
-                                           getattr(pred, "embedding", None), quality)
+                                           getattr(pred, "embedding", None), quality,
+                                           position(im), dated)
                         if text is not None:
                             index.set_text(new_id, text)
                         if vault and is_sensitive(category):
@@ -728,6 +753,65 @@ def recheck_text_categories(dest: Path, index: Index, min_confidence: float = 0.
         changes.append(change)
     index.commit()
     return changes
+
+
+def refile_unchecked(dest: Path, index: Index, classifier, opts: SortOptions,
+                     progress: Callable[[int, int], None] = lambda done, total: None,
+                     should_stop: Callable[[], bool] = lambda: False) -> list[dict]:
+    """Sort photos you haven't checked again, with today's sorter and your habits.
+
+    For libraries sorted by an older version. Works from the stored fingerprints,
+    so it takes seconds. Left alone: photos you checked, ones filed because you
+    filed the same photo before, anything decided by reading its text (Documents,
+    Screenshots), and photos the sorter is unsure about now. Returns what moved,
+    in the form undo_review needs."""
+    from .discover import Discoverer, can_discover
+    from .ocr import OCR_CATEGORIES
+
+    dest = dest.resolve()
+    rows = index.db.execute(
+        "SELECT id, embedding FROM images WHERE reviewed=0 AND learned=0 AND filed_by_text=0"
+        f" AND no_text=0 AND embedding IS NOT NULL AND embed_model=? AND {LIVE} ORDER BY id",
+        (EMBED_MODEL,)).fetchall()
+    habits, moved = index.habits(), []
+    discoverer = None
+    if can_discover(classifier):
+        classifier.add_folders(index.folders())
+        if opts.new_folders:
+            discoverer = Discoverer(classifier)
+    for n, (image_id, blob) in enumerate(rows, 1):
+        if should_stop():
+            break
+        if n % 20 == 0 or n == len(rows):
+            progress(n, len(rows))
+        item = index.get(image_id)
+        if (item is None or item["reviewed"] or item["action"] not in ("copied", "moved")
+                or main_of(item["category"]) in OCR_CATEGORIES):
+            continue
+        emb = np.frombuffer(blob, dtype=np.float32)
+        pred = apply_habits(classifier.classify_embeddings(emb[None, :]), habits)[0]
+        new, confidence = pred.category, pred.confidence
+        idea = discoverer.suggest(pred) if discoverer else None
+        if idea:
+            new = idea
+            confidence = opts.min_confidence
+        if (new == item["category"] or confidence < opts.min_confidence
+                or main_of(new) in OCR_CATEGORIES or is_sensitive(new)):
+            continue
+        try:
+            path = _move_to_category(dest, item, new)
+        except OSError:
+            continue  # missing or in use: leave it
+        if idea and classifier.add_folders({idea: discoverer.descriptions(idea)}):
+            index.add_folder(idea, discoverer.descriptions(idea), "new")
+        index.db.execute(
+            "UPDATE images SET category=?, dest=?, confidence=?, scores=?, learned=?, sensitive=0"
+            " WHERE id=?", (new, str(path), confidence, json.dumps(pred.scores),
+                            int(pred.learned), image_id))
+        index.commit()  # the file has moved, so the index must say so right away
+        moved.append({"id": image_id, "category": item["category"], "to": new,
+                      "reviewed": False, "corrected_from": item["corrected_from"]})
+    return moved
 
 
 def review_image(dest: Path, index: Index, image_id: int, category: str | None = None) -> dict:
@@ -954,7 +1038,8 @@ def lock_image(dest: Path, index: Index, image_id: int, vault) -> dict:
         "UPDATE images SET action='locked', dest=?, source=NULL, category='_Locked',"
         " taken=NULL, scores='{}', ocr_text=NULL, ocr_norm=NULL, ocr_done=1,"
         " embedding=NULL, corrected_from=NULL, sharpness=NULL, width=NULL, height=NULL,"
-        " size=NULL, trashed_from=NULL, learned=0, filed_by_text=0, no_text=0 WHERE id=?",
+        " size=NULL, trashed_from=NULL, learned=0, filed_by_text=0, no_text=0,"
+        " lat=NULL, lon=NULL, dated=NULL WHERE id=?",
         (str(target), image_id),
     )
     if source:

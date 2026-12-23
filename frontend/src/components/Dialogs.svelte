@@ -107,7 +107,7 @@
     <dt><kbd>X</kbd></dt><dd>Move to trash</dd>
     <dt><kbd>Z</kbd></dt><dd>Undo the last decision</dd>
     <dt><kbd>T</kbd></dt><dd>Show the text read from the photo</dd>
-    <dt><kbd>+</kbd> <kbd>-</kbd> <kbd>0</kbd></dt><dd>Zoom in, zoom out, fit (or scroll and double-click)</dd>
+    <dt><kbd>+</kbd> <kbd>-</kbd> <kbd>0</kbd></dt><dd>Zoom in, zoom out, fit, in a photo or the map (or scroll)</dd>
     <dt><kbd>F</kbd></dt><dd>Full screen</dd>
     <dt><kbd>Esc</kbd></dt><dd>Close the photo, or clear the selection</dd>
     <dt><kbd>Space</kbd></dt><dd>Select a photo in a list (Shift+click for a range, Ctrl+A for all)</dd>

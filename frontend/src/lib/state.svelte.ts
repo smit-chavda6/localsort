@@ -19,6 +19,8 @@ class AppState {
   undone = $state<{ photo: Photo } | null>(null);
   /** Folders you chose by hand lately, newest first. */
   recent = $state<string[]>([]);
+  /** The month last opened from the timeline, to return to. */
+  lastMonth: string | null = null;
   /** Open dialogs. */
   textPhoto = $state<Photo | null>(null);
   keysOpen = $state(false);

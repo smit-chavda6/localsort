@@ -70,9 +70,12 @@ NEW_FOLDER_IDEAS: list[tuple[str, str | None, list[str]]] = [
                            "computer equipment"]),
     ("Tools and DIY", None, ["tools", "a workshop", "a drill", "home repairs"]),
     ("Shopping", None, ["a supermarket aisle", "a shopping mall", "a shop interior",
-                        "shopping bags"]),
-    ("Schools", None, ["a classroom", "a school", "students in a classroom"]),
-    ("Work", None, ["an office", "a desk with a computer at work", "a meeting room"]),
+                        "shopping bags",
+        "people shopping in a supermarket"]),
+    ("Schools", None, ["a classroom", "a school", "students in a classroom",
+        "children at school"]),
+    ("Work", None, ["an office", "a desk with a computer at work", "a meeting room",
+        "people in a conference room"]),
     ("Health", None, ["a hospital room", "a doctor", "medicine and pills", "a pharmacy"]),
     ("Construction", None, ["a construction site", "a building under construction",
                             "a crane"]),
@@ -82,7 +85,8 @@ NEW_FOLDER_IDEAS: list[tuple[str, str | None, list[str]]] = [
     ("Science", None, ["a laboratory", "a microscope", "a science experiment"]),
 ]
 
-# When a photo gets a new folder. Measured on 216 real photos that fit the
+# When a photo gets a new folder. Chosen (with an earlier version of the folder
+# scores) on 216 real photos that fit the
 # folder list and 75 that don't (music studios, bookshops, classrooms, hospital
 # rooms, ski slopes...), including gyms and bakeries as traps that should stay
 # in Sports/Fitness and Food:
@@ -90,8 +94,7 @@ NEW_FOLDER_IDEAS: list[tuple[str, str | None, list[str]]] = [
 # - a new folder in a DIFFERENT main folder only when the sorter is less than
 #   CROSS_MAIN_BELOW sure, and never out of Documents or Screenshots (those are
 #   about what kind of picture it is, not what it shows).
-# Result: 38 of 69 non-fitting photos got a new folder, 33 with the right
-# subject; 1 of 216 fitting photos went to a wrong main folder; 0 of 6 traps.
+# Rechecked with the current scores: 0.005 to 0.015 differ by less than half a point.
 MARGIN = 0.015
 CROSS_MAIN_BELOW = 0.6
 PROTECTED_MAINS = {"Documents", "Screenshots"}
