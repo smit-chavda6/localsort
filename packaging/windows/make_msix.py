@@ -118,6 +118,15 @@ def main() -> None:
     shutil.copytree(ROOT / "dist" / "LocalSort", LAYOUT / "app")
     out = ROOT / "dist" / ("LocalSort-Test.msix" if test else "LocalSort-Store.msix")
     subprocess.run([tool("makeappx"), "pack", "/d", LAYOUT, "/p", out, "/o"], check=True, stdout=subprocess.DEVNULL)
+    # Read it back: what's inside must be exactly what Partner Center expects.
+    import zipfile
+
+    with zipfile.ZipFile(out) as z:
+        inside = z.read("AppxManifest.xml").decode("utf-8")
+        names = set(z.namelist())
+    for part in (who["identity_name"], who["publisher"], who["publisher_display_name"], store_version(version)):
+        assert part in inside, f"{part} is missing from the package"
+    assert {"app/LocalSort.exe", "resources.pri"} <= names, "the package is incomplete"
     shutil.rmtree(LAYOUT, ignore_errors=True)
     print(out, f"{out.stat().st_size / 1e6:.0f} MB", "for", who["identity_name"], version)
 

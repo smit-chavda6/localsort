@@ -13,6 +13,8 @@ Add-AppxPackage $msix
 $package = Get-AppxPackage LocalSort.Test
 Write-Host "Installed $($package.PackageFullName)"
 
+(New-Object -ComObject Shell.Application).MinimizeAll()  # the server's own console would cover it
+Start-Sleep -Seconds 2
 Start-Process "shell:AppsFolder\$($package.PackageFamilyName)!LocalSort"
 Start-Sleep -Seconds 40
 $app = Get-Process LocalSort -ErrorAction SilentlyContinue | Where-Object { $_.Path -like "$($package.InstallLocation)*" }
