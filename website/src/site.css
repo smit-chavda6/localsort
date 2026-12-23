@@ -120,6 +120,13 @@ footer .lead { margin-top: 18px; }
   [role=tablist] { flex-flow: row wrap; gap: 6px; }
   [role=tab] { margin: 0; padding: 8px 13px; font-size: 1.0625rem; box-shadow: inset 0 0 0 1px rgb(255 255 255 / 0.5); }
 }
+@media (min-width: 701px) and (max-width: 1000px) {
+  .table { --cols: 5; --step: 19.2; --size: 18; --left: 2.6; --drop: 8.6; --block: 38; --top: 6.6; --tag: 2; height: calc(83 * var(--u)); }
+  .table .extra { display: none; }
+  .piled img { transform: translate(calc(var(--x) * 0.92 * var(--u) - 2vw), calc((var(--y) * 0.74 + 5) * var(--u))) rotate(var(--turn)); }
+  .label span { height: calc(5 * var(--u)); font-size: calc(1.9 * var(--u)); line-height: calc(4.6 * var(--u)); }
+  .green { --tab: 20vw; } .yellow { --tab: 36vw; } .red { --tab: 52vw; } .grey { --tab: 68vw; }
+}
 @media (max-width: 700px) {
   .bar nav a:not(:last-child) { display: none; }
   .table { --cols: 3; --step: 32; --size: 29; --left: 3.6; --drop: 9; --block: 50; --top: 10; --tag: 2.4; height: calc(168 * var(--u)); }
