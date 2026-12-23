@@ -12,10 +12,15 @@ from PyInstaller.utils.hooks import collect_data_files, collect_dynamic_libs, co
 ROOT = Path(SPECPATH).parent
 BUILD = ROOT / "packaging" / "build"
 WIN = sys.platform == "win32"
+sys.path.insert(0, str(ROOT / "packaging"))
+from make_licenses import gather  # noqa: E402
+
+gather(BUILD / "licenses")
 
 datas = [
     (str(ROOT / "localsort" / "web"), "localsort/web"),
     (str(ROOT / "localsort" / "data"), "localsort/data"),  # folder words, map, places
+    (str(BUILD / "licenses"), "licenses"),  # everyone's licence texts travel with the app
     (str(BUILD / "models"), "models"),  # SigLIP + face models: no download needed
 ]
 # OCR models and settings; it also imports its parts from their folder by name.

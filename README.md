@@ -560,7 +560,22 @@ LocalSort looks at two things:
    [smaller build](https://huggingface.co/21amd21/smaug-ai-image-detector-web) that
    runs on an ordinary processor in about 4 seconds a photo.
 
-Its accuracy is still being measured, on the same pictures as other detectors.
+We tested three free detectors that run offline on the same 603 pictures: 290
+real photos, and 313 made with AI (from Reddit, recent AI programs and Nano
+Banana Pro).
+
+| Detector | AI pictures caught | Real photos wrongly flagged |
+|---|---|---|
+| **Smaug (used here)** | 240 of 313 (77%) | 2 of 290 (0.7%) |
+| [haywoodsloan](https://huggingface.co/haywoodsloan) | 68% | 5.9% |
+| [Community Forensics](https://github.com/JeongsooP/Community-Forensics) | 27% | 1.7% |
+
+It does worse on some pictures:
+
+- The newest AI programs: it caught 23 of 50 pictures from Nano Banana Pro.
+- Scanned receipts and documents: it wrongly flagged 2 of 26.
+- Pictures sent through chat apps, which compress them: it caught 59%, and still
+  wrongly flagged 0.7%.
 
 So an answer is a likelihood, never proof. Don't accuse anyone because of it.
 "No signs of AI" doesn't mean a picture is real. LocalSort never moves or deletes
@@ -681,3 +696,12 @@ recoverable trash, on-device OCR with text search, search by what's in the
 picture, an offline map and timeline, watch folders, an encrypted locked folder, on-device face grouping,
 ZIP export with location removal. A cloud mode, if ever added,
 will be opt-in per folder and off by default.
+
+## Licence
+
+LocalSort's own code is under the [MIT licence](LICENSE): you may use, change,
+share and sell it, as long as you keep the copyright notice. There's no warranty.
+
+The installers also contain other people's work under their own licences,
+including GPL parts, which set terms for passing the installers on. See
+[THIRD_PARTY.md](THIRD_PARTY.md).

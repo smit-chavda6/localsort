@@ -48,6 +48,12 @@ def run(*args):
     return r.stdout
 
 
+texts = next(cli.parent.rglob("licenses/THIRD_PARTY.md")).parent
+for name in ("LocalSort-LICENSE.txt", "GPL-3.txt", "GPL-2.txt", "LGPL-3.txt", "Apache-2.0.txt"):
+    assert (texts / name).is_file(), f"licence text missing: {name}"
+for part in ("onnxruntime", "pillow_heif", "numpy", "cryptography") + (() if os.name == "nt" else ("PyQt6",)):
+    assert any(p.name.lower().replace("-", "_").startswith(part.lower() + "_") for p in texts.iterdir() if p.is_dir()), part
+
 out = run("privacy-check")
 assert "All network access is blocked." in out, out
 run("sort", str(photos), str(library), "--faces")

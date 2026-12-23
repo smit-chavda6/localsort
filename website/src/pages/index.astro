@@ -109,7 +109,7 @@ const about = "LocalSort sorts your photos into folders on your own computer. No
               <li>The AI models come inside the installer.</li>
               <li>LocalSort blocks its own internet access while it runs, so a bug can't leak a photo.</li>
               <li>Everything it learns about your photos stays in a file next to them.</li>
-              <li>You can read the <a href={release.repo}>source code</a>.</li>
+              <li>Anyone can read the <a href={release.repo}>source code</a> and check.</li>
             </ul>
           </div>
         </div>
@@ -176,6 +176,7 @@ const about = "LocalSort sorts your photos into folders on your own computer. No
             <details><summary>How fast is it?</summary><p>Our test sorted about 200 photos in about a minute on a 4-core computer without a graphics card. Reading the text inside photos takes longer. You can keep using LocalSort while it works.</p></details>
             <details><summary>Is there a Mac or phone version?</summary><p>Not as a download. On a Mac you can install it with Python: the steps are in the <a href={`${release.repo}#readme`}>guide on GitHub</a>. There's no phone app.</p></details>
             <details><summary>Can it recognise the people in my photos?</summary><p>It can group photos that show the same face, if you turn that on. You give the groups names. LocalSort doesn't know who anyone is.</p></details>
+            <details><summary>Can I use or change the code?</summary><p>Yes. LocalSort's own code is under the <a href={`${release.repo}/blob/main/LICENSE`}>MIT licence</a>: keep the copyright notice and you can use, change and share it. The installers also contain <a href={`${release.repo}/blob/main/THIRD_PARTY.md`}>other people's work</a> under their own licences.</p></details>
             <details><summary>What happens if I uninstall it?</summary><p>Your sorted folders stay where they are. They're normal folders with normal photos. Only photos in the locked folder need LocalSort and your passphrase, so unlock those first.</p></details>
           </div>
         </div>
