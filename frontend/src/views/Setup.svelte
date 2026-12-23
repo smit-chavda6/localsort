@@ -1,8 +1,10 @@
 <script lang="ts">
   import CloudNote from "../components/CloudNote.svelte";
   import FolderList from "../components/FolderList.svelte";
+  import Rich from "../components/Rich.svelte";
   import { colorOf } from "../lib/colors";
   import { chooseFolder } from "../lib/folderpick";
+  import { LANGS, language, t, type LangChoice } from "../lib/i18n.svelte";
   import { shell } from "../lib/shell.svelte";
 
   let { ondone }: { ondone: () => void } = $props();
@@ -19,9 +21,12 @@
 
   const SAMPLE = ["People", "Travel", "Food", "Nature", "Pets", "Documents", "Events", "Home"];
 
+  async function speak(code: LangChoice) {
+    try { await shell.post("settings", { language: code }); } catch (e) { error = e instanceof Error ? e.message : String(e); }
+  }
   async function pickLibrary() {
-    const path = await chooseFolder("Where should the sorted photos go?",
-      "Type the full path of a folder. A new folder is fine; LocalSort creates it.", library);
+    const path = await chooseFolder(t("Where should the sorted photos go?"),
+      t("Type the full path of a folder. A new folder is fine; LocalSort creates it."), library);
     if (path) library = path;
   }
   async function start(e: SubmitEvent) {
@@ -42,45 +47,53 @@
     <div class="tabs" aria-hidden="true">
       {#each SAMPLE as name, i (name)}<span style:--c={colorOf(name)} style:--i={i}>{name}</span>{/each}
     </div>
-    <h1>Your photos, in folders that make sense</h1>
-    <p>LocalSort looks at each photo and files it: beaches with beaches, receipts with receipts. It all happens on this
-      computer. Nothing is uploaded, ever.</p>
+    <h1>{t("Your photos, in folders that make sense")}</h1>
+    <p>{t("LocalSort looks at each photo and files it: beaches with beaches, receipts with receipts. It all happens on this computer. Nothing is uploaded, ever.")}</p>
   </div>
 
   <form onsubmit={start}>
+    <div class="lang" role="radiogroup" aria-label={t("Language")}>
+      {#each LANGS as [code, name] (code)}
+        <button type="button" role="radio" lang={code} aria-checked={language.now === code} onclick={() => speak(code)}>{name}</button>
+      {/each}
+    </div>
     <section>
-      <h2>Which photos?</h2>
+      <h2>{t("Which photos?")}</h2>
       <FolderList bind:folders={sources} start={s.defaults.photos ?? undefined} />
     </section>
     <section>
-      <h2>Where should the sorted photos go?</h2>
+      <h2>{t("Where should the sorted photos go?")}</h2>
       <div class="pick">
-        <input class="text" bind:value={library} aria-label="Library folder" required readonly={s.pickers} onclick={() => s.pickers && pickLibrary()} />
-        <button type="button" class="btn quiet" onclick={pickLibrary}>Change…</button>
+        <input class="text" bind:value={library} aria-label={t("Library folder")} required readonly={s.pickers} onclick={() => s.pickers && pickLibrary()} />
+        <button type="button" class="btn quiet" onclick={pickLibrary}>{t("Change…")}</button>
       </div>
       {#if library}<CloudNote path={library} />{/if}
     </section>
     <section>
-      <h2>How?</h2>
+      <h2>{t("How?")}</h2>
       <label class="check"><input type="radio" name="how" value={false} bind:group={move} />
-        <span><b>Copy</b> them and leave the originals alone</span></label>
+        <span><Rich text="**Copy** them and leave the originals alone" /></span></label>
       <label class="check"><input type="radio" name="how" value={true} bind:group={move} />
-        <span><b>Move</b> them, to save space</span></label>
-      <label class="check"><input type="checkbox" bind:checked={watch} /> <span>Sort new photos by itself while LocalSort is open</span></label>
-      <label class="check"><input type="checkbox" bind:checked={faces} /> <span>Group photos by face, only on this computer</span></label>
+        <span><Rich text="**Move** them, to save space" /></span></label>
+      <label class="check"><input type="checkbox" bind:checked={watch} /> <span>{t("Sort new photos by itself while LocalSort is open")}</span></label>
+      <label class="check"><input type="checkbox" bind:checked={faces} /> <span>{t("Group photos by face, only on this computer")}
+        {#if !s.faces_ready}<br /><span class="muted small">{t("This part isn't in the installer. It's fetched once from huggingface.co ({n} MB); nothing about you or your photos is sent.", { n: 39 })}</span>{/if}</span></label>
     </section>
     {#if !s.model_ready}
-      <p class="muted">First, LocalSort downloads its AI model (about 420 MB). It's the only time it uses the internet, and it
-        sends nothing about you or your photos.</p>
+      <p class="muted">{t("First, LocalSort downloads its AI model (about 214 MB), once. It sends nothing about you or your photos.")}</p>
     {/if}
     {#if error}<p class="error" role="alert">{error}</p>{/if}
     <button class="btn primary go" disabled={busy || !sources.length || !library}>
-      {!sources.length ? "Add a folder with photos first" : s.model_ready ? "Start sorting" : "Download and start sorting"}
+      {!sources.length ? t("Add a folder with photos first") : s.model_ready ? t("Start sorting") : t("Download and start sorting")}
     </button>
   </form>
 </div>
 
 <style>
+  .lang { display: flex; gap: 2px; width: fit-content; margin-bottom: var(--s5); padding: 3px; border-radius: 9px; background: var(--sunk); }
+  .lang button { min-height: 36px; padding: 0 var(--s4); border: 0; border-radius: 7px; background: none; color: var(--dim); }
+  .lang button:hover { color: var(--ink); }
+  .lang button[aria-checked="true"] { background: var(--ink); color: var(--sheet); font-weight: 600; }
   .setup { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); min-height: 100vh; }
   .intro { display: flex; flex-direction: column; justify-content: flex-end; padding: var(--s7); }
   /* Index tabs, one behind the other: what the photos get sorted into. */

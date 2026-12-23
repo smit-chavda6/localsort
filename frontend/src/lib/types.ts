@@ -34,7 +34,13 @@ export interface Photo {
   face_id?: number;
   /** Null: not checked. */
   ai?: AiAnswer | null;
+  favourite?: boolean;
+  /** How it was turned and cropped. The original is kept. */
+  edited?: Edit | null;
 }
+
+/** Turned clockwise by `turn` degrees, then cropped to x, y, width, height (fractions). */
+export interface Edit { turn: number; crop: [number, number, number, number] | null }
 
 /** Was it made with AI? "made" and "edited": the file itself says so. The rest are guesses. */
 export interface AiAnswer { verdict: "made" | "edited" | "likely" | "maybe" | "unlikely" | "small"; score: number | null; by: string }
@@ -54,6 +60,9 @@ export interface Summary {
   unreviewed: number;
   duplicates: { groups: number; extras: number; reclaimable: number };
   blurry: number;
+  favourites: number;
+  /** Moments with several shots to choose from. */
+  best_shots: number;
   trash: { count: number; bytes: number };
   locked: { set_up: boolean; open: boolean; count: number; auto_lock_minutes: number };
   people: number;
@@ -68,7 +77,28 @@ export interface LibraryFolder {
   subs: { name: string; total: number }[];
 }
 
-export interface DuplicateGroup { kind: "exact" | "similar"; keep: number; images: Photo[] }
+export interface DuplicateGroup {
+  kind: "exact" | "similar" | "moment"; keep: number; images: Photo[];
+  /** Shots of one moment: what's worth knowing about each. */
+  notes?: Record<number, ("eyes" | "soft" | "sharpest")[]>;
+}
+
+export interface Place { town: string; region: string; country: string }
+
+/** Photos of a trip, or of a day or two with many photos. */
+export interface Trip {
+  id: string; name: string; kind: "trip" | "event"; hidden: boolean;
+  places: Place[]; subject: string; start: string; end: string; photos: number; covers: number[];
+}
+
+/** What a search is narrowed to. Empty parts mean "any". `place` is "town|region|country". */
+export interface Filters { people: number[]; place: string; year: number | null; folder: string; favourite: boolean }
+export interface FilterOptions {
+  people: { id: number; name: string; photos: number; cover_face: number }[];
+  places: (Place & { key: string; photos: number })[];
+  years: { year: number; photos: number }[];
+  favourites: number;
+}
 
 /** Look-alikes waiting to be checked together. `choices` fit the group best, best first. */
 export interface QuickGroup { category: string; choices: Score[]; doubtful: number[]; images: Photo[] }
@@ -81,6 +111,10 @@ export interface SearchResults {
   maybe: Photo[];
   people: Person[];
   picture_search: boolean;
+  /** Filters in use, whether you chose them or they were read from the words. */
+  filters: Filters | null;
+  /** The words that are left. */
+  words: string;
 }
 
 export type View =
@@ -91,9 +125,14 @@ export type View =
   | { kind: "map" }
   | { kind: "timeline" }
   /** Photos chosen on the map or the timeline. */
-  | { kind: "some"; title: string; lede: string; ids: number[]; from: "map" | "timeline"; month?: string }
+  | { kind: "some"; title: string; lede: string; ids: number[]; from: "map" | "timeline" | "home"; month?: string }
   | { kind: "folder"; name: string }
-  | { kind: "search"; query: string }
+  /** `plain`: names, places and years in the words are just words. */
+  | { kind: "search"; query: string; filters?: Filters; plain?: boolean }
+  | { kind: "favourites" }
+  | { kind: "trips" }
+  | { kind: "trip"; id: string }
+  | { kind: "best" }
   | { kind: "duplicates" }
   | { kind: "blurry" }
   | { kind: "ai" }

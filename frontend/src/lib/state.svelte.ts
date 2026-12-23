@@ -1,5 +1,6 @@
 import { api } from "./api";
 import { seedColors } from "./colors";
+import { plural, t } from "./i18n.svelte";
 import type { Photo, Summary, View } from "./types";
 
 /** `run` may give back the photo as it is again, so an open viewer can show it. */
@@ -78,8 +79,8 @@ class AppState {
       const added = this.knownTotal === null ? 0 : total - this.knownTotal;
       const closed = this.summary.locked.open && !s.locked.open;
       if (added > 0 || closed) await this.changed(s);
-      if (added > 0) this.notify(`${added} new photo${added === 1 ? "" : "s"} sorted`);
-      if (closed && this.view.kind === "locked") this.notify("The locked folder closed by itself");
+      if (added > 0) this.notify(t("{photos} sorted", { photos: plural(added, "new photo") }));
+      if (closed && this.view.kind === "locked") this.notify(t("The locked folder closed by itself"));
     } catch { /* LocalSort was closed */ }
   }
 
@@ -118,11 +119,11 @@ class AppState {
 
   async undo() {
     const step = this.undoStack.pop();
-    if (!step) { this.notify("Nothing to undo"); return; }
+    if (!step) { this.notify(t("Nothing to undo")); return; }
     try {
       const photo = await step.run();
       this.undone = photo ? { photo } : null;
-      this.notify(`Undone: ${step.label}`);
+      this.notify(t("Undone: {what}", { what: step.label }));
       await this.changed();
     } catch (e) {
       this.fail(e);

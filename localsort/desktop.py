@@ -41,6 +41,8 @@ DEFAULT_SETTINGS = {
     "watch": True,         # sort new photos as they arrive while the app is open
     "theme": "system",     # system | light | dark
     "tile": 220,           # height of the photos in a grid
+    "on_this_day": True,   # show photos from this date in past years on Home
+    "language": "auto",    # auto (the computer's) | en | hi | gu
 }
 
 
@@ -132,6 +134,7 @@ class Job:
         self.detail = ""
         self.folder = ""  # where the last photo went
         self.stopping = False
+        self.process: subprocess.Popen | None = None  # a download, so it can be stopped
         self.unit = "photos"  # what done/total count: photos | bytes
         self.result: dict = {}
         self.error: str | None = None
@@ -221,6 +224,7 @@ class Shell:
         self._watch_stop: threading.Event | None = None
         self._watch_thread: threading.Thread | None = None
         self.watch_paused = False  # after you stop a sort, until you start one again
+        self._get_faces = False  # download face grouping during the first sort
         self.watch_note = ""  # last thing the watcher did, for the settings screen
         if self.settings["library"] and self._library_ready(Path(self.settings["library"])):
             try:
@@ -239,6 +243,7 @@ class Shell:
         return (lib / ".localsort" / "index.sqlite").is_file()
 
     def state(self) -> dict:
+        from . import aidetect
         from .faces import models_installed
         from .ocr import available
         from .start import cloud_service
@@ -249,6 +254,7 @@ class Shell:
             "pickers": self.native.pickers,
             "model_ready": self.model_ready(),
             "faces_ready": models_installed(),
+            "ai_ready": aidetect.model_installed(),
             "ocr_ready": available(),
             "library": str(self.app.dest) if self.app else None,
             "settings": self.settings,
@@ -338,14 +344,17 @@ class Shell:
         threading.Thread(target=run, daemon=True, name=f"localsort-{kind}").start()
         return job
 
-    def _download(self, job: Job) -> None:
+    PART_NAMES = {"model": "Downloading the AI model that sorts photos",
+                  "faces": "Downloading face grouping", "ai": "Downloading the AI-picture check"}
+
+    def _download(self, job: Job, part: str = "model") -> None:
         """Runs `localsort setup` as its own process: the only one allowed online."""
-        job.step = "Downloading the AI models (once, about 420 MB)"
+        job.step = self.PART_NAMES[part]
         job.unit = "bytes"
         cmd = self_command()
         if self.model_dir:
             cmd += ["--model-dir", str(self.model_dir)]
-        cmd += ["setup", "--progress"]
+        cmd += ["setup", "--progress", "--part", part]
         env = dict(os.environ)
         kwargs = {}
         if sys.platform == "win32":
@@ -353,6 +362,7 @@ class Shell:
         proc = subprocess.Popen(cmd, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
                                 text=True, env=env, **kwargs)
         assert proc.stdout is not None
+        job.process = proc
         for line in proc.stdout:
             try:
                 msg = json.loads(line)
@@ -363,12 +373,18 @@ class Shell:
             job.detail = f"File {msg['number']} of {msg['count']}"
             job.done, job.total = int(msg["done"]), int(msg["total"])
         err = proc.stderr.read() if proc.stderr else ""
-        if proc.wait() != 0:
+        code = proc.wait()
+        job.process = None
+        if job.stopping:
+            raise RuntimeError("The download was stopped.")
+        if code != 0:
             last = [ln for ln in err.strip().splitlines() if ln.strip()][-1:] or ["unknown error"]
             raise RuntimeError("The download didn't finish. Check the internet connection "
                                f"and try again. ({last[0][:200]})")
         job.detail = ""
         job.unit = "photos"
+        if part != "model":
+            return
         self._classifier = None
         if self._clip is None and self.app is not None:
             from .model import LazyClip
@@ -423,6 +439,15 @@ class Shell:
                 results += w.scan_once(progress, found, stop)
         # Some unsure photos found their place with the ones taken around them.
         counts["unsure"] = sum(r.category == "_Review" for r in results if r.action in ("copied", "moved"))
+        if self._get_faces and not job.stopping:
+            from .faces import models_installed
+
+            self._get_faces = False
+            if not models_installed():
+                try:
+                    self._download(job, "faces")
+                except RuntimeError as e:  # the photos are sorted; Settings offers it again
+                    job.error, job.stopping = str(e), False
         engine = None if job.stopping else self._face_engine()
         if engine is not None:
             from .faces import scan
@@ -549,7 +574,10 @@ class Shell:
     def do_stop(self, body: dict) -> dict:
         """Stop the running sort or scan after the photos it's working on."""
         job = self.job
-        if job and job.state == "running" and job.kind in ("sort", "faces", "text", "refile", "ai"):
+        if job and job.state == "running" and job.process is not None:
+            job.stopping = True
+            job.process.terminate()
+        elif job and job.state == "running" and job.kind in ("sort", "faces", "text", "refile", "ai"):
             job.stopping = True
             self.watch_paused = job.kind == "sort"
         return None
@@ -564,7 +592,7 @@ class Shell:
     def do_pick(self, body: dict) -> dict:
         """Native folder picker. {path: None} when cancelled or not available."""
         start = body.get("start") if isinstance(body.get("start"), str) else None
-        title = "Choose a folder"
+        title = body.get("title") if isinstance(body.get("title"), str) else "Choose a folder"
         path = self.native.pick_folder(title, start)
         return {"path": path, "supported": self.native.pickers}
 
@@ -580,6 +608,7 @@ class Shell:
         )
         write_settings(self.settings)
         self.open_library(lib)
+        self._get_faces = self.settings["faces"]  # you ticked the box that says it's downloaded
         self.start_job("sort", "Sorting your photos", lambda job: self._sort(job, sources))
         return None
 
@@ -608,12 +637,12 @@ class Shell:
 
         if self.app is None:
             raise ValueError("Choose your photos first.")
+        if not aidetect.model_installed():
+            raise ValueError("Download the AI-picture check first.")
 
         def work(job: Job):
             from .organizer import Index
 
-            if not aidetect.model_installed():
-                self._download(job)
             job.step, job.unit, job.done, job.total = "Checking for AI pictures", "photos", 0, 0
 
             def progress(done, total):
@@ -636,16 +665,30 @@ class Shell:
         return None
 
     def do_download(self, body: dict) -> dict:
-        self.start_job("download", "Downloading the AI model", self._download)
+        """Download one part, because you asked for it: model | faces | ai."""
+        part = body.get("part", "model")
+        if part not in self.PART_NAMES:
+            raise ValueError("unknown part")
+
+        def work(job: Job):
+            self._download(job, part)
+            job.result = {"part": part}
+            if part == "faces":
+                self.restart_watching()  # new photos can be grouped from now on
+
+        self.start_job("download", self.PART_NAMES[part], work)
         return None
 
     def do_settings(self, body: dict) -> dict:
         s = dict(self.settings)
-        for key in ("move", "new_folders", "learn", "two_folders", "together", "faces", "watch"):
+        for key in ("move", "new_folders", "learn", "two_folders", "together", "faces", "watch",
+                    "on_this_day"):
             if key in body:
                 s[key] = bool(body[key])
         if body.get("theme") in ("system", "light", "dark"):
             s["theme"] = body["theme"]
+        if body.get("language") in ("auto", "en", "hi", "gu"):
+            s["language"] = body["language"]
         if type(body.get("tile")) is int:
             s["tile"] = min(480, max(100, body["tile"]))
         if "sources" in body:
@@ -674,13 +717,13 @@ class Shell:
 
         if self.app is None:
             raise ValueError("Choose your photos first.")
+        if not models_installed():
+            raise ValueError("Download face grouping first.")
         if not self.settings["faces"]:
             self.settings["faces"] = True
             write_settings(self.settings)
 
         def work(job: Job):
-            if not models_installed():
-                self._download(job)
             from .faces import FaceEngine, scan
             from .organizer import Index
 
@@ -794,7 +837,7 @@ class Shell:
         query = parse_qs(urlencode(params))
         items, label, keep = self.app.export_items(query)
         safe = re.sub(r"[^A-Za-z0-9 ._-]+", "", label).strip()[:60] or "photos"
-        target = self.native.save_file("Save ZIP", f"LocalSort - {safe}.zip")
+        target = self.native.save_file(str(body.get("title") or "Save ZIP")[:100], f"LocalSort - {safe}.zip")
         if not target:
             return {"saved": None}
         target = Path(target)

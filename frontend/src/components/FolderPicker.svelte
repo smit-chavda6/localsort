@@ -1,7 +1,9 @@
 <script lang="ts">
   import Icon from "./Icon.svelte";
+  import Rich from "./Rich.svelte";
   import Tab from "./Tab.svelte";
   import { label } from "../lib/actions";
+  import { t } from "../lib/i18n.svelte";
   import { app } from "../lib/state.svelte";
 
   // Type a few letters, press Enter. A name that doesn't exist yet makes a new folder.
@@ -52,22 +54,22 @@
   <div class="find">
     <Icon name="search" size={18} />
     <input class="text" bind:this={input} bind:value={q} {onkeydown} maxlength="121" autocomplete="off" spellcheck="false"
-           aria-label="Find or name a folder" placeholder="Find a folder, or type a new name" />
+           aria-label={t("Find or name a folder")} placeholder={t("Find a folder, or type a new name")} />
   </div>
   <ul bind:this={list}>
     {#each options as o, i (o.name + o.fresh)}
       <li>
         <button class={{ at: i === at }} onclick={() => answer(o.name)} onpointermove={() => (at = i)}>
           <Tab folder={o.name} />
-          {#if o.fresh}<span>Create <b>{label(o.name)}</b></span>{:else}<span>{label(o.name)}</span>{/if}
+          {#if o.fresh}<span><Rich text={"Create **{folder}**"} params={{ folder: label(o.name) }} /></span>{:else}<span>{label(o.name)}</span>{/if}
           <span class="n">{o.fresh ? "" : app.summary?.counts[o.name]?.total || ""}</span>
         </button>
       </li>
     {/each}
   </ul>
   <div class="foot">
-    <p class="muted small">For a subfolder type both names: Travel/Road trips. Later sorts use your folders too.</p>
-    <button class="btn quiet" onclick={() => answer(null)}>Cancel</button>
+    <p class="muted small">{t("For a subfolder type both names: Travel/Road trips. Later sorts use your folders too.")}</p>
+    <button class="btn quiet" onclick={() => answer(null)}>{t("Cancel")}</button>
   </div>
 </dialog>
 

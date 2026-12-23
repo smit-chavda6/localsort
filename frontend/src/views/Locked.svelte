@@ -3,6 +3,7 @@
   import Head from "../components/Head.svelte";
   import Icon from "../components/Icon.svelte";
   import { api, plural } from "../lib/api";
+  import { t } from "../lib/i18n.svelte";
   import { shell } from "../lib/shell.svelte";
   import { app } from "../lib/state.svelte";
   import type { Photo, Summary } from "../lib/types";
@@ -22,7 +23,7 @@
   let again = $state("");
   let recovery = $state("");
   let saved = $state(false);
-  const matches = () => { if (newPass !== again) throw new Error("The two passphrases don't match."); };
+  const matches = () => { if (newPass !== again) throw new Error(t("The two passphrases don't match.")); };
   const setUp = (e: SubmitEvent) => { e.preventDefault(); void attempt(async () => {
     matches();
     const r = await shell.post<{ recovery_key: string }>("lock-setup", { passphrase: newPass });
@@ -30,8 +31,8 @@
     recovery = r.recovery_key;
   }); };
   async function copyKey() {
-    try { await navigator.clipboard.writeText(recovery); app.notify("Copied. Paste it somewhere safe, not on this computer"); }
-    catch { app.notify("Couldn't copy. Write it down instead", { error: true }); }
+    try { await navigator.clipboard.writeText(recovery); app.notify(t("Copied. Paste it somewhere safe, not on this computer")); }
+    catch { app.notify(t("Couldn't copy. Write it down instead"), { error: true }); }
   }
   async function doneWithKey() { recovery = ""; saved = false; await app.changed(); }
 
@@ -45,7 +46,7 @@
     await app.changed();
   }); };
   async function lockNow() {
-    try { await api("api/vault/lock", {}); app.notify("Locked"); await app.changed(); } catch (e) { app.fail(e); }
+    try { await api("api/vault/lock", {}); app.notify(t("Locked")); await app.changed(); } catch (e) { app.fail(e); }
   }
 
   // ---- new passphrase, with the old one or the recovery key
@@ -56,7 +57,7 @@
     const r = await api<{ summary: Summary }>("api/vault/passphrase",
       { new: newPass, ...(changing === "recovery" ? { recovery_key: proof } : { passphrase: proof }) });
     cancel();
-    app.notify("Passphrase changed. Your recovery key stays the same");
+    app.notify(t("Passphrase changed. Your recovery key stays the same"));
     await app.changed(r.summary);
   }); };
   function cancel() { changing = null; proof = newPass = again = error = ""; }
@@ -65,66 +66,65 @@
 </script>
 
 {#snippet twoFields()}
-  <label class="field">New passphrase
+  <label class="field">{t("New passphrase")}
     <input class="text" type="password" bind:value={newPass} autocomplete="new-password" required minlength="8" /></label>
-  <label class="field">Type it again
+  <label class="field">{t("Type it again")}
     <input class="text" type="password" bind:value={again} autocomplete="new-password" required /></label>
   <p class="error" role="alert">{error}</p>
 {/snippet}
 
 {#if recovery}
-  <Head title="Your recovery key" lede="This is the only time it's shown." />
+  <Head title={t("Your recovery key")} lede={t("This is the only time it's shown.")} />
   <div class="panel">
     <p class="key">{recovery}</p>
-    <p>If you forget your passphrase, only this key opens your locked photos. Write it down or keep it in a password
-      manager, away from this computer. If you lose both, nobody can recover the photos.</p>
-    <button class="btn quiet" onclick={copyKey}>Copy</button>
-    <label class="check"><input type="checkbox" bind:checked={saved} /> <span>I've saved my recovery key</span></label>
-    <button class="btn primary" disabled={!saved} onclick={doneWithKey}>Done</button>
+    <p>{t("If you forget your passphrase, only this key opens your locked photos. Write it down or keep it in a password manager, away from this computer. If you lose both, nobody can recover the photos.")}</p>
+    <button class="btn quiet" onclick={copyKey}>{t("Copy")}</button>
+    <label class="check"><input type="checkbox" bind:checked={saved} /> <span>{t("I've saved my recovery key")}</span></label>
+    <button class="btn primary" disabled={!saved} onclick={doneWithKey}>{t("Done")}</button>
   </div>
 {:else if changing}
-  <Head title={changing === "recovery" ? "Set a new passphrase" : "Change the passphrase"} />
+  <Head title={changing === "recovery" ? t("Set a new passphrase") : t("Change the passphrase")} />
   <form class="panel" onsubmit={change}>
-    <label class="field">{changing === "recovery" ? "Recovery key" : "Current passphrase"}
+    <label class="field">{changing === "recovery" ? t("Recovery key") : t("Current passphrase")}
       <input class="text" type={changing === "recovery" ? "text" : "password"} bind:value={proof} autocomplete="off" spellcheck="false" required /></label>
     {@render twoFields()}
     <div class="line">
-      <button class="btn primary" disabled={busy}>{busy ? "Changing…" : "Change passphrase"}</button>
-      <button type="button" class="btn quiet" onclick={cancel}>Cancel</button>
+      <button class="btn primary" disabled={busy}>{busy ? t("Changing…") : t("Change passphrase")}</button>
+      <button type="button" class="btn quiet" onclick={cancel}>{t("Cancel")}</button>
     </div>
   </form>
 {:else if !status?.set_up}
-  <Head title="Locked folder" lede="Encrypt passports, ID cards and anything else that's nobody's business. Names, dates and text are encrypted too." />
+  <Head title={t("Locked folder")} lede={t("Encrypt passports, ID cards and anything else that's nobody's business. Names, dates and text are encrypted too.")} />
   {#if shell.on}
     <form class="panel" onsubmit={setUp}>
-      <p>Choose a passphrase. A few unrelated words work well, like <i>velvet tractor ocean lamp</i>.</p>
+      <p>{t("Choose a passphrase. A few unrelated words work well, like “velvet tractor ocean lamp”.")}</p>
       {@render twoFields()}
-      <div><button class="btn primary" disabled={busy || !newPass}>{busy ? "Setting up…" : "Set up the locked folder"}</button></div>
+      <div><button class="btn primary" disabled={busy || !newPass}>{busy ? t("Setting up…") : t("Set up the locked folder")}</button></div>
     </form>
   {:else}
     <div class="panel"><p>Set it up once with <b>localsort lock-setup "{app.summary?.dest}"</b>. You'll choose a passphrase and get a recovery key.</p></div>
   {/if}
 {:else if !status.open}
-  <Head title="Locked folder" lede="{plural(status.count, 'encrypted photo')}." />
+  <Head title={t("Locked folder")} lede="{plural(status.count, 'encrypted photo')}." />
   <form class="panel" onsubmit={unlock}>
-    <label class="field">Passphrase
+    <label class="field">{t("Passphrase")}
       <input class="text" type="password" bind:this={input} bind:value={pass} autocomplete="current-password" required /></label>
     <p class="error" role="alert">{error}</p>
     <div class="line">
-      <button class="btn primary" disabled={busy}>{busy ? "Opening…" : "Open"}</button>
-      <button type="button" class="btn link" onclick={() => { error = ""; changing = "recovery"; }}>Forgot your passphrase?</button>
+      <button class="btn primary" disabled={busy}>{busy ? t("Opening…") : t("Open")}</button>
+      <button type="button" class="btn link" onclick={() => { error = ""; changing = "recovery"; }}>{t("Forgot your passphrase?")}</button>
     </div>
   </form>
 {:else}
-  <PhotoSet title="Locked folder" mode="locked" {load}
-            lede="Open. It locks itself after {status.auto_lock_minutes} minutes without use. Nothing decrypted is saved to disk.">
+  <PhotoSet title={t("Locked folder")} mode="locked" {load}
+            lede={t("Open. It locks itself after {n} minutes without use. Nothing decrypted is saved to disk.", { n: status.auto_lock_minutes })}>
     {#snippet tools()}
       <div class="line tools">
-        <button class="btn primary" onclick={lockNow}><Icon name="lock" size={18} /> Lock now</button>
-        <button class="btn quiet" onclick={() => (changing = "passphrase")}>Change passphrase</button>
+        <button class="btn primary" onclick={lockNow}><Icon name="lock" size={18} /> {t("Lock now")}</button>
+        <button class="btn quiet" onclick={() => (changing = "passphrase")}>{t("Change passphrase")}</button>
       </div>
     {/snippet}
-    {#snippet empty()}<div class="empty"><p>Nothing is locked yet. Open any photo and choose Lock, or select several at once.</p></div>{/snippet}
+    {#snippet empty()}<div class="empty"><p>{t("Nothing is locked yet. Open any photo and choose Lock, or select several at once.")}</p></div>{/snippet}
   </PhotoSet>
 {/if}
 

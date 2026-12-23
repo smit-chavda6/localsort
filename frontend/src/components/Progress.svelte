@@ -1,7 +1,9 @@
 <script lang="ts">
+  import Rich from "./Rich.svelte";
   import Tab from "./Tab.svelte";
   import { label } from "../lib/actions";
   import { colorOf } from "../lib/colors";
+  import { say, t } from "../lib/i18n.svelte";
   import { shell, type Job } from "../lib/shell.svelte";
   import { app } from "../lib/state.svelte";
 
@@ -9,7 +11,7 @@
 
   const mb = (n: number) => `${Math.round(n / 1e6)} MB`;
   const fraction = $derived(job.total > 0 ? Math.min(1, job.done / job.total) : null);
-  const count = $derived(!job.total ? "" : job.unit === "bytes" ? `${mb(job.done)} of ${mb(job.total)}` : `${job.done} of ${job.total}`);
+  const count = $derived(!job.total ? "" : job.unit === "bytes" ? t("{a} of {b}", { a: mb(job.done), b: mb(job.total) }) : t("{a} of {b}", { a: job.done, b: job.total }));
   async function stop() {
     try { await shell.post("stop"); } catch (e) { app.fail(e); }
   }
@@ -17,7 +19,7 @@
 
 <div class={["progress", { compact }]} role="status">
   <div class="top">
-    <span>{job.stopping ? "Stopping…" : job.step || job.title}</span><span class="count">{count}</span>
+    <span>{job.stopping ? t("Stopping…") : say(job.step || job.title)}</span><span class="count">{count}</span>
   </div>
   <div class="track" aria-hidden="true">
     {#if fraction === null}<span class="sweep"></span>
@@ -25,9 +27,9 @@
   </div>
   {#if !compact}
     <div class="under">
-      <p>{#if job.detail}{job.detail}{#if job.folder}{" "}went to <Tab folder={job.folder} size={15} /> <b>{label(job.folder)}</b>{/if}{/if}</p>
-      {#if ["sort", "faces", "text", "refile", "ai"].includes(job.kind) && job.unit !== "bytes"}
-        <button class="btn quiet" onclick={stop} disabled={job.stopping}>Stop</button>
+      <p>{#if job.detail}{#if job.folder}<Tab folder={job.folder} size={15} /> <Rich text={"{file} went to **{folder}**"} params={{ file: job.detail, folder: label(job.folder) }} />{:else}{say(job.detail)}{/if}{/if}</p>
+      {#if ["sort", "faces", "text", "refile", "ai", "download"].includes(job.kind)}
+        <button class="btn quiet" onclick={stop} disabled={job.stopping}>{t("Stop")}</button>
       {/if}
     </div>
   {/if}

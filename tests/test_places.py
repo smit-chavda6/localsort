@@ -98,6 +98,9 @@ def test_names_of_places():
     assert name_of(*LISBON)["town"] == "Lisbon" and name_of(*LISBON)["country"] == "Portugal"
     assert name_of(*SYDNEY)["country"] == "Australia"
     assert name_of(40.689, -74.044)["town"] == "New York"  # a suburb goes with its city
+    for lat, lon, town in ((23.03, 72.58, "Ahmedabad"), (21.17, 72.83, "Surat"), (22.3, 73.2, "Vadodara")):
+        assert name_of(lat, lon) == {"town": town, "region": "Gujarat", "country": "India"}
+    assert name_of(28.61, 77.2)["region"] == "Delhi" and name_of(51.5, -0.12)["region"] == "England"
     assert name_of(30, -40) == {"town": "", "region": "", "country": ""}  # mid-Atlantic
     for lat, lon in ((90, 0), (-90, 0), (0, 180), (-16.8, -179.99)):
         name_of(lat, lon)
@@ -123,7 +126,7 @@ def test_sorting_keeps_place_and_date_for_the_map(tmp_path):
     assert m["waiting"] == 0 and m["mains"] == ["Travel"]
     b, a = m["photos"]  # oldest first
     assert b[1] == "2022-07-01T10:00" and b[5] == -1 and b[6] is None
-    assert m["places"][a[5]] == {"town": "Lisbon", "region": "Lisboa", "country": "Portugal"}
+    assert m["places"][a[5]] == {"town": "Lisbon", "region": "Lisbon", "country": "Portugal"}
     assert a[6:] == pytest.approx(LISBON, abs=1e-4)
 
 

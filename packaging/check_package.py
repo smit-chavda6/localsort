@@ -3,8 +3,9 @@
     python packaging/check_package.py dist/LocalSort/localsort-cli
 
 Makes a few pictures, sorts them with the packaged app (using its built-in
-models, with a fresh home folder so nothing can come from elsewhere), and
-checks they were filed and that the privacy guard blocks the network.
+model, with a fresh home folder so nothing can come from elsewhere), and checks
+they were filed and that the privacy guard blocks the network. Then lets the app
+download the two parts that aren't built in, and uses them.
 """
 
 import os
@@ -56,10 +57,15 @@ for part in ("onnxruntime", "pillow_heif", "numpy", "cryptography") + (() if os.
 
 out = run("privacy-check")
 assert "All network access is blocked." in out, out
-run("sort", str(photos), str(library), "--faces")
+run("sort", str(photos), str(library))
+assert not (home / ".localsort" / "models").exists(), "sorting tried to download a model"
 sorted_files = [p for p in library.rglob("*") if p.is_file() and ".localsort" not in p.parts]
 assert len(sorted_files) == 3, sorted_files
 assert any("Documents" in p.parts or "Screenshots" in p.parts for p in sorted_files), sorted_files
+# The parts that are only downloaded when asked for.
+run("setup", "--part", "faces")
+run("setup", "--part", "ai")
+run("faces", str(library))
 # The AI-picture check: a file that says so, and one the detector has to look at.
 from PIL.PngImagePlugin import PngInfo  # noqa: E402
 
@@ -68,5 +74,4 @@ note.add_text("parameters", "a cat\nSteps: 20, Sampler: Euler a, CFG scale: 7, S
 sky.save(work / "marked.png", pnginfo=note)
 out = run("ai-check", str(work / "marked.png"), str(photos / "sky.jpg"))
 assert "made with AI, the file itself says" in out and out.count("% AI)") == 2, out
-assert not (home / ".localsort" / "models").exists(), "the packaged app tried to download models"
 print("Smoke test passed:", *[p.relative_to(library) for p in sorted_files], sep="\n  ")

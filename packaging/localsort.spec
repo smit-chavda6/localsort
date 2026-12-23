@@ -19,9 +19,9 @@ gather(BUILD / "licenses")
 
 datas = [
     (str(ROOT / "localsort" / "web"), "localsort/web"),
-    (str(ROOT / "localsort" / "data"), "localsort/data"),  # folder words, map, places
+    (str(ROOT / "localsort" / "data"), "localsort/data"),  # folder words, map, places, best shot
     (str(BUILD / "licenses"), "licenses"),  # everyone's licence texts travel with the app
-    (str(BUILD / "models"), "models"),  # SigLIP + face models: no download needed
+    (str(BUILD / "models"), "models"),  # the model that sorts: no download needed
 ]
 # OCR models and settings; it also imports its parts from their folder by name.
 datas += collect_data_files("rapidocr_onnxruntime", include_py_files=True)

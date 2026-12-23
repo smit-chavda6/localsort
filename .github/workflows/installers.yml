@@ -1,6 +1,6 @@
 # Builds the installers: LocalSort-Setup.exe (Windows) and
-# LocalSort-x86_64.AppImage (Linux). Both include the AI models, so the app
-# never needs the internet. Each is tested before upload.
+# LocalSort-x86_64.AppImage (Linux). Both include the AI model that sorts, so
+# the app works without the internet. Each is tested before upload.
 #
 # Runs when the app or its packaging changes on main, from the Actions tab
 # ("Run workflow"), or for a tag like v0.13.0.
@@ -31,8 +31,19 @@ jobs:
       - run: pip install ".[heic,test]"
       - run: python -m pytest -q
 
+  languages:  # every text in the app has a Hindi and a Gujarati translation
+    runs-on: ubuntu-22.04
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with: { node-version: "22" }
+      - run: npm ci
+        working-directory: frontend
+      - run: node lang-check.mjs && npx svelte-check --threshold error
+        working-directory: frontend
+
   linux:
-    needs: tests
+    needs: [tests, languages]
     runs-on: ubuntu-22.04  # older system libraries: the AppImage runs on more Linux versions
     steps:
       - uses: actions/checkout@v4
@@ -67,7 +78,7 @@ jobs:
           compression-level: 0
 
   windows:
-    needs: tests
+    needs: [tests, languages]
     runs-on: windows-latest
     steps:
       - uses: actions/checkout@v4
@@ -202,5 +213,7 @@ jobs:
             **Linux:** download `LocalSort-x86_64.AppImage`, make it executable
             (right-click → Properties → Allow executing as a program, or `chmod +x`), and double-click it.
 
-            Both include the AI models: LocalSort never connects to the internet.
+            Both sort your photos without the internet. Face grouping (39 MB) and the AI-picture
+            check (181 MB) are separate: LocalSort fetches one only when you press its download button,
+            and sends nothing about you or your photos.
             The `.sha256` files let you check the downloads.

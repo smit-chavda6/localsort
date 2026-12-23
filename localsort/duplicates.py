@@ -107,7 +107,7 @@ def find_groups(index: Index, threshold: float = DEFAULT_SIMILARITY) -> list[dic
         items = [it for it in items if it and Path(it["dest"]).is_file()]
         if len(items) < 2:
             continue
-        shas = {it["sha256"] for it in items}
+        shas = {(it["sha256"], str(it["edited"])) for it in items}
         groups.append({
             "kind": "exact" if len(shas) == 1 else "similar",
             "keep": _best(items),

@@ -15,6 +15,7 @@
   import Viewer from "../components/Viewer.svelte";
   import { api, plural, thumb } from "../lib/api";
   import { colorOf } from "../lib/colors";
+  import { t } from "../lib/i18n.svelte";
   import { cover, loadMoments, monthName, placeName, placesIn } from "../lib/moments";
   import { app } from "../lib/state.svelte";
   import type { Photo } from "../lib/types";
@@ -237,7 +238,7 @@
   const countries = $derived.by(() => {
     const by = new Map<string, ReturnType<typeof placesIn>>();
     for (const x of placesIn(inView)) {
-      const c = x.place.country || "At sea";
+      const c = x.place.country || t("At sea");
       (by.get(c) ?? by.set(c, []).get(c)!).push(x);
     }
     return [...by].map(([name, places]) => ({ name, places, n: places.reduce((s, x) => s + x.photos.length, 0) })).sort((a, b) => b.n - a.n);
@@ -246,8 +247,8 @@
     const found = placesIn(list);
     if (found.length < 2) return placeName(found[0]?.place ?? null);
     const lands = new Set(found.map((x) => x.place.country));
-    return lands.size > 1 || !found[0].place.town ? `${placeName(found[0].place)} and ${plural(found.length - 1, "other place")}`
-      : `${found[0].place.town} and around`;
+    return lands.size > 1 || !found[0].place.town ? t("{place} and {others}", { place: placeName(found[0].place), others: plural(found.length - 1, "other place") })
+      : t("{place} and around", { place: found[0].place.town });
   }
   function choose(list: Moment[], title = named(list)) {
     chosen = { title, ids: list.map((p) => p.id) };
@@ -273,10 +274,10 @@
     return () => { stale = true; };
   });
   const when = $derived.by(() => {
-    const t = photos.filter((p) => chosenSet.has(p.id) && p.at).map((p) => p.at.slice(0, 7));
-    if (!t.length) return "";
-    const [a, b] = [t[0], t[t.length - 1]];
-    return a === b ? monthName(a) : `${monthName(a)} to ${monthName(b)}`;
+    const months = photos.filter((p) => chosenSet.has(p.id) && p.at).map((p) => p.at.slice(0, 7));
+    if (!months.length) return "";
+    const [a, b] = [months[0], months[months.length - 1]];
+    return a === b ? monthName(a) : t("{a} to {b}", { a: monthName(a), b: monthName(b) });
   });
 </script>
 
@@ -284,7 +285,7 @@
   <div class="map" bind:clientWidth={w} bind:clientHeight={h}>
     <!-- svelte-ignore a11y_no_noninteractive_tabindex, a11y_no_noninteractive_element_interactions -->
     <div class={["box", { grabbing }]} bind:this={box} role="application" tabindex="0"
-         aria-label="Map of your photos. Arrow keys move, plus and minus zoom, 0 shows all photos."
+         aria-label={t("Map of your photos. Arrow keys move, plus and minus zoom, 0 shows all photos.")}
          onpointerdown={down} onpointermove={move} onpointerup={up} onpointercancel={up} onkeydown={keys}
          ondblclick={(e) => { if (!(e.target as HTMLElement).closest("button")) { const p = local(e); zoomAt(p.x, p.y, 1.5, true); } }}>
       <canvas bind:this={canvas}></canvas>
@@ -300,35 +301,35 @@
     </div>
     {#if all.length}
       <div class="zoom">
-        <button class="btn icon" aria-label="Zoom in" onclick={() => zoomAt(w / 2, h / 2, 1, true)}><Icon name="plus" /></button>
-        <button class="btn icon" aria-label="Zoom out" onclick={() => zoomAt(w / 2, h / 2, -1, true)}><Icon name="minus" /></button>
-        <button class="btn icon" aria-label="Show all photos" title="Show all photos" onclick={() => fit(photos)}><Icon name="full" /></button>
+        <button class="btn icon" aria-label={t("Zoom in")} onclick={() => zoomAt(w / 2, h / 2, 1, true)}><Icon name="plus" /></button>
+        <button class="btn icon" aria-label={t("Zoom out")} onclick={() => zoomAt(w / 2, h / 2, -1, true)}><Icon name="minus" /></button>
+        <button class="btn icon" aria-label={t("Show all photos")} title={t("Show all photos")} onclick={() => fit(photos)}><Icon name="full" /></button>
       </div>
       <div class="scale" style:width="{bar.px}px">{bar.text}</div>
     {:else if !loading}
       <div class="none">
-        <h2>{waiting ? "Finding out where your photos were taken" : "No photo here says where it was taken"}</h2>
-        <p>{waiting ? `${plural(waiting, "photo")} left to read. Places appear as they're found.`
-          : "Phones store the place inside each photo when location is on for the camera. Photos sent through chat apps usually lose it, so the originals from your phone work best."}</p>
+        <h2>{waiting ? t("Finding out where your photos were taken") : t("No photo here says where it was taken")}</h2>
+        <p>{waiting ? t("{photos} left to read. Places appear as they're found.", { photos: plural(waiting, "photo") })
+          : t("Phones store the place inside each photo when location is on for the camera. Photos sent through chat apps usually lose it, so the originals from your phone work best.")}</p>
       </div>
     {/if}
   </div>
 
-  <aside aria-label="Places">
+  <aside aria-label={t("Places")}>
     {#if chosen && chosenIds.length}
-      <button class="btn link back" onclick={() => (chosen = null)}><Icon name="back" size={16} /> All places</button>
+      <button class="btn link back" onclick={() => (chosen = null)}><Icon name="back" size={16} /> {t("All places")}</button>
       <h1>{chosen.title}</h1>
       <p class="muted">{plural(chosenIds.length, "photo")}{when ? `, ${when}` : ""}</p>
       <button class="btn quiet" onclick={() => app.go({ kind: "some", title: chosen!.title, lede: when, ids: chosenIds, from: "map" })}>
-        <Icon name="photos" size={18} /> Open all</button>
+        <Icon name="photos" size={18} /> {t("Open all")}</button>
       <div class="photos">
         <Grid photos={list} height={92} selectable={false} colours onopen={(i) => { idx = i; viewing = true; }} />
-        {#if chosenIds.length > 120}<p class="muted small">The first 120 are shown here.</p>{/if}
+        {#if chosenIds.length > 120}<p class="muted small">{t("The first 120 are shown here.")}</p>{/if}
       </div>
     {:else}
-      <h1>Map</h1>
-      <p class="muted">{all.length ? `${all.length} of ${plural(total, "photo")} say where they were taken.` : loading ? "Loading…" : "The map is part of LocalSort and works offline."}
-        {#if all.length && waiting}{plural(waiting, "photo")} still to read.{/if}</p>
+      <h1>{t("Map")}</h1>
+      <p class="muted">{all.length ? t("{n} of {photos} say where they were taken.", { n: all.length, photos: plural(total, "photo") }) : loading ? t("Loading…") : t("The map is part of LocalSort and works offline.")}
+        {#if all.length && waiting} {t("{photos} still to read.", { photos: plural(waiting, "photo") })}{/if}</p>
       {#each countries as c (c.name)}
         <h2>{c.name}<span>{c.n}</span></h2>
         <ul>
@@ -340,10 +341,10 @@
           {/each}
         </ul>
       {:else}
-        {#if all.length}<p>No photos in this part of the map{range ? " from that time" : ""}.
-          <button class="btn link" onclick={() => { range = null; fit(all); }}>Show all photos</button></p>{/if}
+        {#if all.length}<p>{range ? t("No photos in this part of the map from that time.") : t("No photos in this part of the map.")}
+          <button class="btn link" onclick={() => { range = null; fit(all); }}>{t("Show all photos")}</button></p>{/if}
       {/each}
-      {#if all.length}<p class="muted small credit">Names are of the nearest town. Map: Natural Earth. Towns: GeoNames, CC BY 4.0.</p>{/if}
+      {#if all.length}<p class="muted small credit">{t("Names are of the nearest town. Map: Natural Earth. Towns: GeoNames, CC BY 4.0.")}</p>{/if}
     {/if}
   </aside>
 
@@ -351,7 +352,7 @@
 </div>
 
 {#if viewing}
-  <Viewer bind:photos={list} bind:index={idx} mode="library" title={chosen?.title ?? "Map"} onclose={() => (viewing = false)} />
+  <Viewer bind:photos={list} bind:index={idx} mode="library" title={chosen?.title ?? t("Map")} onclose={() => (viewing = false)} />
 {/if}
 
 <style>

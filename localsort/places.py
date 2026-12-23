@@ -107,6 +107,11 @@ def _xyz(at: np.ndarray) -> np.ndarray:
     return np.stack([np.cos(lat) * np.cos(lon), np.cos(lat) * np.sin(lon), np.sin(lat)], 1)
 
 
+# States that changed their name since the list of towns was made, or are only initials there.
+_RENAMED = {("IN", "NCT"): "Delhi", ("IN", "Kashmir"): "Jammu and Kashmir", ("IN", "Laccadives"): "Lakshadweep",
+            ("IN", "Pondicherry"): "Puducherry"}
+
+
 class _Towns:
     def __init__(self):
         with np.load(DATA / "places.npz", allow_pickle=False) as z:
@@ -116,11 +121,22 @@ class _Towns:
             self.at, self.big_at = _xyz(z["at"][order]), _xyz(z["big_at"])
             self.name, self.region, self.country = (
                 [values[i] for i in order] for values in (text("name"), text("region"), text("country")))
-            self.big_name, self.big_region = text("big_name"), text("big_region")
+            self.big_name = text("big_name")
             self.big_country, people = text("big_country"), z["big_people"]
             self.countries = dict(zip(text("codes"), text("countries")))
+            self.region = [_RENAMED.get((c, r), r) for c, r in zip(self.country, self.region)]
         # A photo in a suburb is easier to find under its city.
         self.reach = np.select([people >= 5_000_000, people >= 1_000_000], [25.0, 15.0], 8.0)
+
+
+    @lru_cache(maxsize=None)
+    def state(self, j: int) -> str:
+        """The region of big city j, from the town at its centre. (The list of big
+        cities has regions too, but wrong ones: Gujarat's cities under Dadra and
+        Nagar Haveli, London under Westminster.)"""
+        lat = float(np.degrees(np.arcsin(self.big_at[j][2])))
+        i, _ = _nearest(self, self.big_at[j], lat)
+        return self.region[i] if self.country[i] == self.big_country[j] else ""
 
 
 @lru_cache(maxsize=1)
@@ -159,7 +175,7 @@ def _name(lat: float, lon: float) -> tuple[str, str, str]:
     near = _km(t.big_at @ p) / t.reach
     j = int(near.argmin())
     if near[j] <= 1 and t.big_country[j] == t.country[i]:
-        return t.big_name[j], t.big_region[j], country
+        return t.big_name[j], t.state(j) or t.region[i], country
     return t.name[i], t.region[i], country
 
 

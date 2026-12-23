@@ -1,7 +1,7 @@
 /* LocalSort: every folder has its own colour, and that colour follows it
    everywhere (sidebar, home, viewer, buttons). Everything else stays neutral,
    so photos are judged against plain grey.
-   Familjen Grotesk is bundled with the app (SIL OFL). Nothing loads from the internet. */
+   Familjen Grotesk, Mukta and Mukta Vaani are bundled with the app (SIL OFL). Nothing loads from the internet. */
 
 @font-face {
   font-family: "Familjen Grotesk"; src: url("/fonts/familjen-latin.woff2") format("woff2");
@@ -14,6 +14,32 @@
   font-weight: 400 700; font-display: swap;
   unicode-range: U+0100-02BA, U+02BD-02C5, U+02C7-02CC, U+02CE-02D7, U+02DD-02FF, U+1D00-1DBF,
     U+1E00-1E9F, U+1EF2-1EFF, U+2020, U+20A0-20AB, U+20AD-20C4, U+2113, U+2C60-2C7F, U+A720-A7FF;
+}
+
+/* Hindi and Gujarati. Only fetched from the app itself, when such letters are on the screen. */
+@font-face {
+  font-family: "Mukta"; src: url("/fonts/mukta-400.woff2") format("woff2");
+  font-weight: 400; font-display: swap; unicode-range: U+0900-097F, U+1CD0-1CF9, U+200C-200D, U+20B9, U+25CC, U+A830-A839, U+A8E0-A8FF;
+}
+@font-face {
+  font-family: "Mukta"; src: url("/fonts/mukta-600.woff2") format("woff2");
+  font-weight: 600; font-display: swap; unicode-range: U+0900-097F, U+1CD0-1CF9, U+200C-200D, U+20B9, U+25CC, U+A830-A839, U+A8E0-A8FF;
+}
+@font-face {
+  font-family: "Mukta"; src: url("/fonts/mukta-700.woff2") format("woff2");
+  font-weight: 700; font-display: swap; unicode-range: U+0900-097F, U+1CD0-1CF9, U+200C-200D, U+20B9, U+25CC, U+A830-A839, U+A8E0-A8FF;
+}
+@font-face {
+  font-family: "Mukta Vaani"; src: url("/fonts/mukta-vaani-400.woff2") format("woff2");
+  font-weight: 400; font-display: swap; unicode-range: U+0A80-0AFF, U+200C-200D, U+20B9, U+25CC, U+A830-A839;
+}
+@font-face {
+  font-family: "Mukta Vaani"; src: url("/fonts/mukta-vaani-600.woff2") format("woff2");
+  font-weight: 600; font-display: swap; unicode-range: U+0A80-0AFF, U+200C-200D, U+20B9, U+25CC, U+A830-A839;
+}
+@font-face {
+  font-family: "Mukta Vaani"; src: url("/fonts/mukta-vaani-700.woff2") format("woff2");
+  font-weight: 700; font-display: swap; unicode-range: U+0A80-0AFF, U+200C-200D, U+20B9, U+25CC, U+A830-A839;
 }
 
 :root {
@@ -52,7 +78,7 @@
 * { box-sizing: border-box; }
 html, body { margin: 0; height: 100%; }
 body {
-  font: 400 var(--t-md)/1.4 "Familjen Grotesk", system-ui, "Segoe UI", sans-serif;
+  font: 400 var(--t-md)/1.4 "Familjen Grotesk", Mukta, "Mukta Vaani", system-ui, "Segoe UI", sans-serif;
   background: var(--ground); color: var(--ink);
 }
 button, input, select, textarea { font: inherit; color: inherit; }

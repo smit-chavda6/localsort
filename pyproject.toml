@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "localsort"
-version = "0.18.1"
+version = "0.19.0"
 description = "Private, offline image categorizer: sorts photos into smart folders on your own device."
 license = "MIT"
 license-files = ["LICENSE", "THIRD_PARTY.md"]
@@ -24,6 +24,7 @@ dependencies = [
 heic = ["pillow-heif>=0.16"]
 # The app window. Windows uses its built-in Edge WebView2; Linux uses Qt.
 desktop = [
+    "certifi",  # trusted certificates, for the optional downloads on any Linux
     "pywebview>=5; sys_platform != 'linux'",
     "pywebview[qt]>=5; sys_platform == 'linux'",
 ]
@@ -41,7 +42,7 @@ packages = ["localsort", "localsort.web"]
 
 [tool.setuptools.package-data]
 # Built from frontend/ by `npm run build`; committed so users don't need Node.js.
-"localsort" = ["data/*"]
+"localsort" = ["data/*", "data/eyes/*"]
 "localsort.web" = ["*.html", "assets/*", "fonts/*"]
 
 [tool.pytest.ini_options]

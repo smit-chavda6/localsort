@@ -1,6 +1,7 @@
 <script lang="ts">
   import { api, bytes, plural } from "../lib/api";
   import { folderLabel } from "../lib/folders";
+  import { say, t } from "../lib/i18n.svelte";
   import { app } from "../lib/state.svelte";
   import { shell } from "../lib/shell.svelte";
 
@@ -17,12 +18,12 @@
     if (!p) return;
     text = "";
     api<{ text: string }>(`api/images/${p.id}/text`)
-      .then((r) => { text = r.text || "No text was found in this photo."; textDlg.showModal(); })
+      .then((r) => { text = r.text || t("No text was found in this photo."); textDlg.showModal(); })
       .catch((e) => { app.fail(e); app.textPhoto = null; });
   });
   async function copy() {
-    try { await navigator.clipboard.writeText(text); app.notify("Copied"); }
-    catch { app.notify("Couldn't copy. Select the text and copy it instead.", { error: true }); }
+    try { await navigator.clipboard.writeText(text); app.notify(t("Copied")); }
+    catch { app.notify(t("Couldn't copy. Select the text and copy it instead."), { error: true }); }
   }
 
   // ---- keyboard help
@@ -50,8 +51,8 @@
     if (chooses) {
       // The app window saves where you choose instead of downloading.
       try {
-        const r = await shell.post<{ saved: string | null }>("export", { query: Object.fromEntries(params) });
-        if (r.saved) { exportDlg.close(); app.notify("Saving the ZIP…"); }
+        const r = await shell.post<{ saved: string | null }>("export", { title: t("Save the ZIP"), query: Object.fromEntries(params) });
+        if (r.saved) { exportDlg.close(); app.notify(t("Saving the ZIP…")); }
       } catch (e) { app.fail(e); }
       return;
     }
@@ -62,7 +63,7 @@
     a.click();
     a.remove();
     exportDlg.close();
-    app.notify("Preparing the ZIP. It will appear in your Downloads folder");
+    app.notify(t("Preparing the ZIP. It will appear in your Downloads folder"));
   }
 
   // ---- yes/no
@@ -86,61 +87,62 @@
 </script>
 
 <dialog bind:this={textDlg} onclose={() => (app.textPhoto = null)} aria-labelledby="text-title">
-  <h2 id="text-title">Text in this photo</h2>
+  <h2 id="text-title">{t("Text in this photo")}</h2>
   <p class="muted">{app.textPhoto?.name}</p>
   <pre>{text}</pre>
-  <p class="muted small">Read on this computer and kept only in this library's index.</p>
+  <p class="muted small">{t("Read on this computer and kept only in this library's index.")}</p>
   <div class="row">
-    <button class="btn" onclick={copy}>Copy text</button>
-    <button class="btn primary" onclick={() => textDlg.close()}>Close</button>
+    <button class="btn" onclick={copy}>{t("Copy text")}</button>
+    <button class="btn primary" onclick={() => textDlg.close()}>{t("Close")}</button>
   </div>
 </dialog>
 
 <dialog bind:this={keysDlg} onclose={() => (app.keysOpen = false)} aria-labelledby="keys-title">
-  <h2 id="keys-title">Keyboard shortcuts</h2>
+  <h2 id="keys-title">{t("Keyboard shortcuts")}</h2>
   <dl class="keys">
-    <dt><kbd>Enter</kbd></dt><dd>Right folder: keep it there (in Quick check, the whole group)</dd>
-    <dt><kbd>1</kbd> to <kbd>9</kbd></dt><dd>Move it to that folder</dd>
-    <dt><kbd>M</kbd></dt><dd>Move it to another folder</dd>
-    <dt><kbd>←</kbd> <kbd>→</kbd></dt><dd>Previous or next photo</dd>
-    <dt><kbd>S</kbd></dt><dd>Skip this group in Quick check</dd>
-    <dt><kbd>X</kbd></dt><dd>Move to trash</dd>
-    <dt><kbd>Z</kbd></dt><dd>Undo the last decision</dd>
-    <dt><kbd>T</kbd></dt><dd>Show the text read from the photo</dd>
-    <dt><kbd>+</kbd> <kbd>-</kbd> <kbd>0</kbd></dt><dd>Zoom in, zoom out, fit, in a photo or the map (or scroll)</dd>
-    <dt><kbd>F</kbd></dt><dd>Full screen</dd>
-    <dt><kbd>Esc</kbd></dt><dd>Close the photo, or clear the selection</dd>
-    <dt><kbd>Space</kbd></dt><dd>Select a photo in a list (Shift+click for a range, Ctrl+A for all)</dd>
-    <dt><kbd>/</kbd></dt><dd>Search</dd>
+    <dt><kbd>Enter</kbd></dt><dd>{t("Right folder: keep it there (in Quick check, the whole group)")}</dd>
+    <dt><kbd>1</kbd>–<kbd>9</kbd></dt><dd>{t("Move it to that folder")}</dd>
+    <dt><kbd>M</kbd></dt><dd>{t("Move it to another folder")}</dd>
+    <dt><kbd>←</kbd> <kbd>→</kbd></dt><dd>{t("Previous or next photo")}</dd>
+    <dt><kbd>S</kbd></dt><dd>{t("Skip this group in Quick check")}</dd>
+    <dt><kbd>X</kbd></dt><dd>{t("Move to trash")}</dd>
+    <dt><kbd>Z</kbd></dt><dd>{t("Undo the last decision")}</dd>
+    <dt><kbd>H</kbd></dt><dd>{t("Add to Favourites, or take out")}</dd>
+    <dt><kbd>R</kbd> <kbd>C</kbd></dt><dd>{t("Turn the photo, or crop it")}</dd>
+    <dt><kbd>T</kbd></dt><dd>{t("Show the text read from the photo")}</dd>
+    <dt><kbd>+</kbd> <kbd>-</kbd> <kbd>0</kbd></dt><dd>{t("Zoom in, zoom out, fit, in a photo or the map (or scroll)")}</dd>
+    <dt><kbd>F</kbd></dt><dd>{t("Full screen")}</dd>
+    <dt><kbd>Esc</kbd></dt><dd>{t("Close the photo, or clear the selection")}</dd>
+    <dt><kbd>Space</kbd></dt><dd>{t("Select a photo in a list (Shift+click for a range, Ctrl+A for all)")}</dd>
+    <dt><kbd>/</kbd></dt><dd>{t("Search")}</dd>
   </dl>
-  <div class="row"><button class="btn primary" onclick={() => keysDlg.close()}>Close</button></div>
+  <div class="row"><button class="btn primary" onclick={() => keysDlg.close()}>{t("Close")}</button></div>
 </dialog>
 
 <dialog bind:this={exportDlg} onclose={() => { app.exportQuery = null; keepLocation = false; }}
         aria-labelledby="export-title">
   {#if preview}
-    <h2 id="export-title">Export {folderLabel(preview.label)} as ZIP</h2>
+    <h2 id="export-title">{t("Export {what} as ZIP", { what: folderLabel(say(preview.label)) })}</h2>
     <p>
-      {#if preview.files}{plural(preview.files, "photo")}, about {bytes(preview.bytes)}. {chooses ? "You choose where to save it." : "It's saved to your Downloads folder."}
-      {:else}There are no photos to export here.{/if}
+      {#if preview.files}{t("{photos}, about {size}.", { photos: plural(preview.files, "photo"), size: bytes(preview.bytes) })} {chooses ? t("You choose where to save it.") : t("It's saved to your Downloads folder.")}
+      {:else}{t("There are no photos to export here.")}{/if}
     </p>
-    <label class="check"><input type="checkbox" bind:checked={keepLocation} /> Keep where each photo was taken (GPS location)</label>
+    <label class="check"><input type="checkbox" bind:checked={keepLocation} /> {t("Keep where each photo was taken (GPS location)")}</label>
     <p class="muted small">
       {#if !keepLocation && preview.with_location}
-        {preview.with_location === 1 ? "1 photo records where it was taken." : `${preview.with_location} photos record where they were taken.`}
-        That's removed from the copies; the pictures themselves don't change.
+        {t("{photos} with a location. It's removed from the copies; the pictures themselves don't change.", { photos: plural(preview.with_location, "photo") })}
       {/if}
       {#if keepLocation && preview.with_location}
-        Locations are kept. Anyone you share the ZIP with can see where the photos were taken.
+        {t("Locations are kept. Anyone you share the ZIP with can see where the photos were taken.")}
       {/if}
       {#if preview.left_out_names.length}
-        Left out, because their location can't be removed without re-saving them: {preview.left_out_names.join(", ")}.
+        {t("Left out, because their location can't be removed without re-saving them: {files}.", { files: preview.left_out_names.join(", ") })}
       {/if}
-      Locked photos are never exported.
+      {t("Locked photos are never exported.")}
     </p>
     <div class="row">
-      <button class="btn quiet" onclick={() => exportDlg.close()}>Cancel</button>
-      <button class="btn primary" onclick={download} disabled={!preview.files}>{chooses ? "Save ZIP…" : "Download ZIP"}</button>
+      <button class="btn quiet" onclick={() => exportDlg.close()}>{t("Cancel")}</button>
+      <button class="btn primary" onclick={download} disabled={!preview.files}>{chooses ? t("Save ZIP…") : t("Download ZIP")}</button>
     </div>
   {/if}
 </dialog>
@@ -150,7 +152,7 @@
     <h2 id="confirm-title">{app.confirming.title}</h2>
     <p>{app.confirming.text}</p>
     <div class="row">
-      <button class="btn quiet" onclick={() => answer(false)}>Cancel</button>
+      <button class="btn quiet" onclick={() => answer(false)}>{t("Cancel")}</button>
       <button class={["btn", app.confirming.danger ? "erase" : "primary"]} onclick={() => answer(true)}>{app.confirming.ok}</button>
     </div>
   {/if}
@@ -160,12 +162,12 @@
   <form onsubmit={(e) => { e.preventDefault(); closePath(true); }}>
     <h2 id="path-title">{app.askingPath?.title}</h2>
     <p class="muted">{app.askingPath?.text}</p>
-    <label class="field">Folder
+    <label class="field">{t("Folder")}
       <input class="text" bind:value={typedPath} required autocomplete="off" spellcheck="false" />
     </label>
     <div class="row">
-      <button type="button" class="btn quiet" onclick={() => closePath(false)}>Cancel</button>
-      <button class="btn primary">OK</button>
+      <button type="button" class="btn quiet" onclick={() => closePath(false)}>{t("Cancel")}</button>
+      <button class="btn primary">{t("OK")}</button>
     </div>
   </form>
 </dialog>

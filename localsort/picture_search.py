@@ -52,8 +52,10 @@ class PictureSearch:
         mat = np.stack([np.frombuffer(e, dtype=np.float32) for _, e in rows])
         self._mat = mat / np.linalg.norm(mat, axis=1, keepdims=True).clip(min=1e-12)
 
-    def search(self, index: Index, query: str, limit: int = 60, weak_limit: int = 12):
-        """Returns (matches, maybe): lists of (image_id, score), best first."""
+    def search(self, index: Index, query: str, limit: int = 60, weak_limit: int = 12,
+               only: set[int] | None = None):
+        """Returns (matches, maybe): lists of (image_id, score), best first.
+        `only`: look among these photos."""
         query = " ".join(query.split())[:200]
         if not query:
             return [], []
@@ -69,6 +71,8 @@ class PictureSearch:
                 self._query_cache.clear()
             self._query_cache[key] = self._unit([f"a photo of {query}"])
         scores = self._mat @ self._query_cache[key] - self._mat @ self._base
+        if only is not None:
+            scores = np.where(np.isin(self._ids, list(only)), scores, -np.inf)
         order = np.argsort(-scores)
         bar = max(STRONG, RELATIVE * float(scores[order[0]]))
         matches = [(int(self._ids[i]), float(scores[i])) for i in order if scores[i] >= bar]

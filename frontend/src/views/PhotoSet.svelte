@@ -1,17 +1,20 @@
 <script module lang="ts">
   /** Which order you like, kept while the window is open. */
-  const chosen = $state<{ order: "new" | "old" | "sure" | "name" }>({ order: "new" });
+  type Order = "new" | "old" | "sure" | "name";
+  /** A trip is a story: it starts at the beginning. */
+  const chosen = $state<{ list: Order; story: Order }>({ list: "new", story: "old" });
 </script>
 
 <script lang="ts">
   import { untrack, type Snippet } from "svelte";
   import Grid from "../components/Grid.svelte";
   import Head from "../components/Head.svelte";
-  import Icon from "../components/Icon.svelte";
+  import Icon, { type IconName } from "../components/Icon.svelte";
   import Viewer, { type Mode } from "../components/Viewer.svelte";
-  import { batch, type BatchAction } from "../lib/actions";
+  import { batch, favourite, type BatchAction } from "../lib/actions";
   import { plural } from "../lib/api";
   import { mainOf } from "../lib/folders";
+  import { language, t } from "../lib/i18n.svelte";
   import { dayName } from "../lib/moments";
   import { shell } from "../lib/shell.svelte";
   import { app } from "../lib/state.svelte";
@@ -20,14 +23,18 @@
   // A list of photos in rows. Opening one shows it in the viewer; ticking some
   // brings up what you can do with all of them.
   let {
-    title, lede = "", folder = null, load, mode, exportParams = null, caption, tools, empty, by = "auto",
+    title, lede = "", folder = null, load, mode, exportParams = null, caption, tools, empty, by = "auto", extra, story = false,
   }: {
     title: string; lede?: string; folder?: string | null; load: () => Promise<Photo[]>; mode: Mode;
     exportParams?: URLSearchParams | null; caption?: (p: Photo) => string; tools?: Snippet; empty?: Snippet;
     /** Headings: by day (inside one month), or by month or year when that suits. */
     by?: "auto" | "day";
+    story?: boolean;
+    /** One more thing to do with the ticked photos. */
+    extra?: { label: string; icon: IconName; run: (ids: number[]) => Promise<void> };
   } = $props();
 
+  const order = $derived(story ? chosen.story : chosen.list);
   let photos = $state<Photo[]>([]);
   let loading = $state(true);
   let open = $state(false);
@@ -45,7 +52,7 @@
       old: (a: Photo, b: Photo) => when(a).localeCompare(when(b)),
       sure: (a: Photo, b: Photo) => Number(a.reviewed) - Number(b.reviewed) || a.confidence - b.confidence,
       name: (a: Photo, b: Photo) => a.name.localeCompare(b.name, undefined, { numeric: true }),
-    }[chosen.order];
+    }[order];
     return [...list].sort(by);
   }
 
@@ -70,17 +77,17 @@
       load().then((p) => { if (!photos.length && !open) photos = arrange(p); }).catch(() => {});
     });
   });
-  $effect(() => { void chosen.order; untrack(() => { photos = arrange(photos); }); });
+  $effect(() => { void order; untrack(() => { photos = arrange(photos); }); });
 
   /** Split by month or year, but only when that gives decent-sized groups. */
   const groups = $derived.by(() => {
     const list = photos.slice(0, shown);
     const plain = [{ key: "", start: 0, list }];
-    if (!sortable || !["new", "old"].includes(chosen.order)) return plain;
+    if (!sortable || !["new", "old"].includes(order)) return plain;
     if (by === "day") {
       const out: typeof plain = [];
       for (const [i, p] of list.entries()) {
-        const key = p.taken ? dayName(p.taken) : "No date";
+        const key = p.taken ? dayName(p.taken) : t("No date");
         if (out.at(-1)?.key !== key) out.push({ key, start: i, list: [] });
         out.at(-1)!.list.push(p);
       }
@@ -93,7 +100,7 @@
       for (const [i, p] of list.entries()) {
         const k = (p.taken ?? "").slice(0, len);
         const d = new Date(p.taken ?? "");
-        const key = k && !Number.isNaN(d.getTime()) ? d.toLocaleDateString(undefined, form) : "No date";
+        const key = k && !Number.isNaN(d.getTime()) ? d.toLocaleDateString(language.locale, form) : t("No date");
         if (out.at(-1)?.key !== key) out.push({ key, start: i, list: [] });
         out.at(-1)!.list.push(p);
       }
@@ -141,18 +148,33 @@
     busy = false;
   }
   async function moveTo() {
-    const name = await app.pickFolder(`Move ${plural(picked.length, "photo")} to`);
+    const name = await app.pickFolder(t("Move {photos} to", { photos: plural(picked.length, "photo") }));
     if (name) await all("file", picked, name);
   }
   async function confirmAll() {
-    const yes = unchecked.length < 2 || await app.confirm("All in the right place?",
-      `${plural(unchecked.length, "photo")} will be marked as checked and stay where they are. LocalSort learns from them, so take out any that don't belong first.`,
-      `Confirm ${unchecked.length}`);
+    const yes = unchecked.length < 2 || await app.confirm(t("All in the right place?"),
+      t("{photos} will be marked as checked and stay where they are. LocalSort learns from them, so take out any that don't belong first.", { photos: plural(unchecked.length, "photo") }),
+      t("Confirm {n}", { n: unchecked.length }));
     if (yes) await all("file", unchecked);
   }
   async function trashAll() {
-    const yes = await app.confirm("Move all to the trash?", `${plural(photos.length, "photo")} will move to the trash. You can restore them from there.`, "Move to trash", true);
+    const yes = await app.confirm(t("Move all to the trash?"), t("{photos} will move to the trash. You can restore them from there.", { photos: plural(photos.length, "photo") }), t("Move to trash"), true);
     if (yes) await all("trash", photos.map((p) => p.id));
+  }
+  const hearts = $derived(mode === "library" || mode === "person");
+  async function heart(p: Photo) {
+    try {
+      const got = await favourite(p, !p.favourite);
+      const at = photos.findIndex((x) => x.id === p.id);
+      if (at >= 0) photos[at].favourite = got.favourite;
+    } catch (e) { app.fail(e); }
+  }
+  /** Ticked photos that are all favourites already: the button takes the hearts off. */
+  const allLoved = $derived(picked.length > 0 && photos.filter((p) => picked.includes(p.id)).every((p) => p.favourite));
+  async function doExtra() {
+    busy = true;
+    try { await extra!.run(picked); picked = []; } catch (e) { app.fail(e); }
+    busy = false;
   }
   function onkeydown(e: KeyboardEvent) {
     const t = e.target as HTMLElement;
@@ -172,13 +194,13 @@
 <Head {title} {lede} {folder}>
   {#snippet actions()}
     {#if files && unchecked.length}
-      <button class="btn quiet" onclick={confirmAll} disabled={busy}><Icon name="check" size={18} /> All correct</button>
+      <button class="btn quiet" onclick={confirmAll} disabled={busy}><Icon name="check" size={18} /> {t("All correct")}</button>
     {/if}
     {#if mode === "blurry" && photos.length > 1}
-      <button class="btn quiet danger" onclick={trashAll} disabled={busy}>Move all to trash</button>
+      <button class="btn quiet danger" onclick={trashAll} disabled={busy}>{t("Move all to trash")}</button>
     {/if}
     {#if exportParams && photos.length}
-      <button class="btn quiet" onclick={() => (app.exportQuery = exportParams)}><Icon name="zip" size={18} /> Export ZIP</button>
+      <button class="btn quiet" onclick={() => (app.exportQuery = exportParams)}><Icon name="zip" size={18} /> {t("Export ZIP")}</button>
     {/if}
   {/snippet}
 </Head>
@@ -189,43 +211,45 @@
   <div class="view">
     <span class="muted">{plural(photos.length, "photo")}</span>
     {#if sortable}
-      <label><span class="sr">Order</span>
-        <select class="select" bind:value={chosen.order}>
-          <option value="new">Newest first</option><option value="old">Oldest first</option>
-          <option value="sure">Least certain first</option><option value="name">By name</option>
+      <label><span class="sr">{t("Order")}</span>
+        <select class="select" value={order} onchange={(e) => (chosen[story ? "story" : "list"] = e.currentTarget.value as Order)}>
+          <option value="new">{t("Newest first")}</option><option value="old">{t("Oldest first")}</option>
+          <option value="sure">{t("Least certain first")}</option><option value="name">{t("By name")}</option>
         </select></label>
     {/if}
-    <label class="size"><span>Size</span>
+    <label class="size"><span>{t("Size")}</span>
       <input type="range" min="110" max="420" step="10" value={height} oninput={(e) => resize(e.currentTarget.valueAsNumber)} /></label>
   </div>
   {#each groups as g (g.key + g.start)}
     {#if g.key}<h2>{g.key}</h2>{/if}
-    <Grid photos={g.list} start={g.start} {height} bind:picked {selectable} {caption} colours={!folder && mode !== "locked"}
+    <Grid photos={g.list} start={g.start} {height} bind:picked {selectable} {caption} colours={!folder && mode !== "locked"} onheart={hearts ? heart : undefined}
           onopen={(i) => { idx = i; open = true; }} />
   {/each}
   {#if photos.length > shown}{#key shown}<div {@attach more} class="more"></div>{/key}{/if}
 {:else if loading}
-  <p class="muted">Loading…</p>
+  <p class="muted">{t("Loading…")}</p>
 {:else if empty}
   {@render empty()}
 {:else}
-  <div class="empty"><p>No photos here any more.</p></div>
+  <div class="empty"><p>{t("No photos here any more.")}</p></div>
 {/if}
 
 {#if picked.length}
-  <div class="selection" role="region" aria-label="Selected photos">
-    <b>{picked.length} selected</b>
+  <div class="selection" role="region" aria-label={t("Selected photos")}>
+    <b>{t("{n} selected", { n: picked.length })}</b>
     {#if files}
-      <button class="btn" onclick={moveTo} disabled={busy}><Icon name="folder" size={18} /> Move to…</button>
-      <button class="btn" onclick={() => all("file")} disabled={busy}><Icon name="check" size={18} /> Correct here</button>
-      {#if app.summary?.locked.set_up}<button class="btn" onclick={() => all("lock")} disabled={busy}><Icon name="lock" size={18} /> Lock</button>{/if}
+      <button class="btn" onclick={moveTo} disabled={busy}><Icon name="folder" size={18} /> {t("Move to…")}</button>
+      <button class="btn" onclick={() => all("file")} disabled={busy}><Icon name="check" size={18} /> {t("Correct here")}</button>
+      <button class="btn" onclick={() => all(allLoved ? "unfavourite" : "favourite")} disabled={busy}><Icon name="heart" size={18} solid={allLoved} /> {allLoved ? t("Take out of Favourites") : t("Favourite")}</button>
+      {#if extra}<button class="btn" onclick={doExtra} disabled={busy}><Icon name={extra.icon} size={18} /> {extra.label}</button>{/if}
+      {#if app.summary?.locked.set_up}<button class="btn" onclick={() => all("lock")} disabled={busy}><Icon name="lock" size={18} /> {t("Lock")}</button>{/if}
     {:else if mode === "blurry"}
-      <button class="btn" onclick={() => all("sharp")} disabled={busy}><Icon name="check" size={18} /> Keep</button>
+      <button class="btn" onclick={() => all("sharp")} disabled={busy}><Icon name="check" size={18} /> {t("Keep")}</button>
     {:else if mode === "trash"}
-      <button class="btn" onclick={() => all("restore")} disabled={busy}>Restore</button>
+      <button class="btn" onclick={() => all("restore")} disabled={busy}>{t("Restore")}</button>
     {/if}
-    {#if mode !== "trash"}<button class="btn danger" onclick={() => all("trash")} disabled={busy}><Icon name="trash" size={18} /> Trash</button>{/if}
-    <button class="btn icon" aria-label="Clear selection" onclick={() => (picked = [])}><Icon name="close" size={18} /></button>
+    {#if mode !== "trash"}<button class="btn danger" onclick={() => all("trash")} disabled={busy}><Icon name="trash" size={18} /> {t("Trash")}</button>{/if}
+    <button class="btn icon" aria-label={t("Clear selection")} onclick={() => (picked = [])}><Icon name="close" size={18} /></button>
   </div>
 {/if}
 

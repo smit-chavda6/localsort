@@ -1,15 +1,16 @@
 import { api, ApiError } from "./api";
+import { say, t } from "./i18n.svelte";
 import type { AiAnswer, Photo } from "./types";
 
 /** What to say about a checked picture. Careful words: the detector guesses. */
 export function aiSays(a: AiAnswer): { title: string; more: string } {
   switch (a.verdict) {
-    case "made": return { title: "Made with AI", more: `The file says so itself${a.by ? ` (${a.by})` : ""}.` };
-    case "edited": return { title: "Edited with AI", more: "The file says so itself. Part of it may be a real photo." };
-    case "likely": return { title: "Likely made with AI", more: "It looks like AI pictures do. That's a guess, not proof." };
-    case "maybe": return { title: "Can't tell", more: "It has some signs of AI, but not enough to say." };
-    case "small": return { title: "Too small to tell", more: "The picture has too few pixels to judge." };
-    default: return { title: "No signs of AI", more: "That's no proof it's real: some AI pictures aren't recognised." };
+    case "made": return { title: t("Made with AI"), more: a.by ? t("The file says so itself ({by}).", { by: a.by }) : t("The file says so itself.") };
+    case "edited": return { title: t("Edited with AI"), more: t("The file says so itself. Part of it may be a real photo.") };
+    case "likely": return { title: t("Likely made with AI"), more: t("It looks like AI pictures do. That's a guess, not proof.") };
+    case "maybe": return { title: t("Can't tell"), more: t("It has some signs of AI, but not enough to say.") };
+    case "small": return { title: t("Too small to tell"), more: t("The picture has too few pixels to judge.") };
+    default: return { title: t("No signs of AI"), more: t("That's no proof it's real: some AI pictures aren't recognised.") };
   }
 }
 
@@ -22,6 +23,6 @@ export async function checkFile(file: File): Promise<AiAnswer> {
     headers: { "Content-Type": "application/octet-stream", "X-LocalSort": "1" }, body: file,
   });
   const data = await res.json().catch(() => ({}));
-  if (!res.ok) throw new ApiError((data as { error?: string }).error || `Request failed (${res.status})`, res.status);
+  if (!res.ok) throw new ApiError(say((data as { error?: string }).error || "") || t("Request failed ({code})", { code: res.status }), res.status);
   return data as AiAnswer;
 }

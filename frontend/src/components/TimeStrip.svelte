@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { t } from "../lib/i18n.svelte";
   import { monthName } from "../lib/moments";
   import type { Moment } from "../lib/moments";
 
@@ -57,15 +58,15 @@
   }
   const said = $derived(!range ? "" : range[0] === range[1] ? monthName(range[0])
     : range[0].slice(5) === "01" && range[1].slice(5) === "12"
-      ? (range[0].slice(0, 4) === range[1].slice(0, 4) ? range[0].slice(0, 4) : `${range[0].slice(0, 4)} to ${range[1].slice(0, 4)}`)
-      : `${monthName(range[0])} to ${monthName(range[1])}`);
+      ? (range[0].slice(0, 4) === range[1].slice(0, 4) ? range[0].slice(0, 4) : t("{a} to {b}", { a: range[0].slice(0, 4), b: range[1].slice(0, 4) }))
+      : t("{a} to {b}", { a: monthName(range[0]), b: monthName(range[1]) }));
 </script>
 
 {#if bars.length}
   <div class="time">
     <div class="said" aria-live="polite">
-      {#if range}<b>{said}</b><button class="btn link" onclick={() => (range = null)}>Show all dates</button>
-      {:else}<span class="muted">Drag across the bars to see one stretch of time</span>{/if}
+      {#if range}<b>{said}</b><button class="btn link" onclick={() => (range = null)}>{t("Show all dates")}</button>
+      {:else}<span class="muted">{t("Drag across the bars to see one stretch of time")}</span>{/if}
     </div>
     <div class="bars" bind:this={strip} role="presentation" onpointerdown={down}
          onpointermove={(e) => { if (anchor >= 0) stretch(at(e)); }} onpointerup={() => (anchor = -1)} onpointercancel={() => (anchor = -1)}>

@@ -30,8 +30,9 @@ def _cmd_app(args) -> int:
 
 
 def _cmd_setup(args) -> int:
-    from .setup_model import download_model
+    from .setup_model import PARTS, download_model
 
+    parts = tuple(args.part or PARTS)
     if getattr(args, "progress", False):
         # For the desktop app: one JSON line per update, nothing else on stdout.
         import json
@@ -47,11 +48,12 @@ def _cmd_setup(args) -> int:
                 print(json.dumps({"file": name, "number": number, "count": count,
                                   "done": done, "total": total}), flush=True)
 
-        download_model(args.model_dir, log=lambda _m: None, progress=progress)
+        download_model(args.model_dir, log=lambda _m: None, progress=progress, parts=parts)
         print(json.dumps({"finished": True}), flush=True)
         return 0
-    print("This downloads the AI model files (~420 MB) once. No images or personal data are sent.")
-    download_model(args.model_dir)
+    size = sum({"model": 214, "faces": 39, "ai": 181}[p] for p in parts)
+    print(f"This downloads AI model files (~{size} MB) once. No images or personal data are sent.")
+    download_model(args.model_dir, parts=parts)
     return 0
 
 
@@ -836,6 +838,8 @@ def main(argv=None) -> int:
     st.set_defaults(fn=_cmd_start)
 
     su = sub.add_parser("setup", help="download the AI model once")
+    su.add_argument("--part", action="append", choices=("model", "faces", "ai"),
+                    help="only this part: the sorter, face grouping or the AI-picture check")
     su.add_argument("--progress", action="store_true", help=argparse.SUPPRESS)
     su.set_defaults(fn=_cmd_setup)
     sub.add_parser("privacy-check", help="prove the network is blocked").set_defaults(

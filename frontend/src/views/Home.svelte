@@ -1,9 +1,11 @@
 <script lang="ts">
   import Icon from "../components/Icon.svelte";
+  import OnThisDay from "../components/OnThisDay.svelte";
   import Progress from "../components/Progress.svelte";
   import { api, bytes, plural, thumb } from "../lib/api";
   import { label } from "../lib/actions";
   import { colorOf } from "../lib/colors";
+  import { t } from "../lib/i18n.svelte";
   import { shell } from "../lib/shell.svelte";
   import { app } from "../lib/state.svelte";
   import type { LibraryFolder, QuickGroups } from "../lib/types";
@@ -43,10 +45,10 @@
   }
 </script>
 
-<h1>{#if total}{plural(s?.total ?? total, "photo")} in {plural(real.length, "folder")}{:else}{folders ? "Your library is empty" : " "}{/if}</h1>
+<h1>{#if total}{t("{photos} in {folders}", { photos: plural(s?.total ?? total, "photo"), folders: plural(real.length, "folder") })}{:else}{folders ? t("Your library is empty") : " "}{/if}</h1>
 
 {#if folders && total}
-  <div class="band" role="group" aria-label="How your photos divide between folders">
+  <div class="band" role="group" aria-label={t("How your photos divide between folders")}>
     {#each folders as f (f.name)}
       <button style:--n={f.total} style:--c={colorOf(f.name)} class={{ faded: hover && hover !== f.name }}
               onclick={() => go(f.name)} onpointerenter={() => (hover = f.name)} onpointerleave={() => (hover = null)}
@@ -66,31 +68,36 @@
     {#if s.unreviewed}
       <li>
         {#if quick?.total}
-          <button class="btn primary big" onclick={() => app.go({ kind: "quick" })}><Icon name="quick" /> Quick check</button>
-          <button class="btn quiet big" onclick={() => app.go({ kind: "todo" })}>One by one</button>
-          <span>{plural(s.unreviewed, "photo")} to check, {quick.photos} of them in {plural(quick.total, "group")} of look-alikes.</span>
+          <button class="btn primary big" onclick={() => app.go({ kind: "quick" })}><Icon name="quick" /> {t("Quick check")}</button>
+          <button class="btn quiet big" onclick={() => app.go({ kind: "todo" })}>{t("One by one")}</button>
+          <span>{t("{photos} to check, {n} of them in {groups} of look-alikes.", { photos: plural(s.unreviewed, "photo"), n: quick.photos, groups: plural(quick.total, "group") })}</span>
         {:else}
-          <button class="btn primary big" onclick={() => app.go({ kind: "todo" })}>Check {plural(s.unreviewed, "photo")}</button>
-          <span>LocalSort learns from every one you correct.</span>
+          <button class="btn primary big" onclick={() => app.go({ kind: "todo" })}>{t("Check {photos}", { photos: plural(s.unreviewed, "photo") })}</button>
+          <span>{t("LocalSort learns from every one you correct.")}</span>
         {/if}
       </li>
     {/if}
     {#if s.duplicates.groups}
       <li><button class="btn quiet" onclick={() => app.go({ kind: "duplicates" })}><Icon name="copies" size={18} />
-        {plural(s.duplicates.groups, "set")} of duplicates{s.duplicates.reclaimable ? `, ${bytes(s.duplicates.reclaimable)} to free` : ""}</button></li>
+        {t("{sets} of duplicates", { sets: plural(s.duplicates.groups, "set") })}{s.duplicates.reclaimable ? `, ${t("{size} to free", { size: bytes(s.duplicates.reclaimable) })}` : ""}</button></li>
+    {/if}
+    {#if s.best_shots}
+      <li><button class="btn quiet" onclick={() => app.go({ kind: "best" })}><Icon name="best" size={18} /> {t("Pick the best of {moments}", { moments: plural(s.best_shots, "moment") })}</button></li>
     {/if}
     {#if s.blurry}
-      <li><button class="btn quiet" onclick={() => app.go({ kind: "blurry" })}><Icon name="blur" size={18} /> {s.blurry} blurry</button></li>
+      <li><button class="btn quiet" onclick={() => app.go({ kind: "blurry" })}><Icon name="blur" size={18} /> {t("{n} blurry", { n: s.blurry })}</button></li>
     {/if}
   </ul>
 {/if}
 
 {#if folders && !total && !shell.busy}
   <div class="empty">
-    <p>Add photos to the folder you chose, or sort another folder with “Add photos”.</p>
-    {#if shell.on}<button class="btn primary" onclick={sort}>Check my photo folders</button>{/if}
+    <p>{t("Add photos to the folder you chose, or sort another folder with “Add photos”.")}</p>
+    {#if shell.on}<button class="btn primary" onclick={sort}>{t("Check my photo folders")}</button>{/if}
   </div>
 {/if}
+
+{#if total && (shell.state?.settings.on_this_day ?? true)}<OnThisDay />{/if}
 
 <div class="folders">
   {#each real as f (f.name)}
@@ -99,7 +106,7 @@
         <span class="tab">{f.name}</span>
         <span class={["body", `n${f.covers.length}`]}>
           {#each f.covers as id, i (id)}<img src={thumb(id, i ? 200 : 330)} alt="" loading="lazy" />{/each}
-          {#if !f.covers.length}<span class="hidden">{["Documents", "Screenshots"].includes(f.name) ? "Kept off this screen for privacy" : ""}</span>{/if}
+          {#if !f.covers.length}<span class="hidden">{["Documents", "Screenshots"].includes(f.name) ? t("Kept off this screen for privacy") : ""}</span>{/if}
         </span>
       </button>
       <p class="under"><b>{f.total}</b>
@@ -111,8 +118,8 @@
   {#if unsure}
     <article style:--c={colorOf(unsure.name)} class={{ faded: hover && hover !== unsure.name }}>
       <button class="open" onclick={() => go(unsure.name)}>
-        <span class="tab">Unsure</span>
-        <span class="body n0"><span class="hidden">{plural(unsure.total, "photo")} LocalSort couldn't place. You choose where they go.</span></span>
+        <span class="tab">{t("Unsure")}</span>
+        <span class="body n0"><span class="hidden">{t("{photos} LocalSort couldn't place. You choose where they go.", { photos: plural(unsure.total, "photo") })}</span></span>
       </button>
       <p class="under"><b>{unsure.total}</b></p>
     </article>

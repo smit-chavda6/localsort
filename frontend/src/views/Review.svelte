@@ -2,6 +2,7 @@
   import Viewer from "../components/Viewer.svelte";
   import Head from "../components/Head.svelte";
   import { api } from "../lib/api";
+  import { t } from "../lib/i18n.svelte";
   import { app } from "../lib/state.svelte";
   import type { Photo } from "../lib/types";
 
@@ -26,14 +27,14 @@
 </script>
 
 {#if photos.length}
-  <Viewer bind:photos bind:index mode="review" title="Home"
+  <Viewer bind:photos bind:index mode="review" title={t("Home")}
           onclose={() => { if (photos.length) app.go({ kind: "home" }); }} />
 {:else if !loading}
-  <Head title={app.summary?.total ? "Everything is checked" : "Nothing to check yet"} />
+  <Head title={app.summary?.total ? t("Everything is checked") : t("Nothing to check yet")} />
   <div class="empty">
     <p>{app.summary?.total
-      ? "New photos show up here after LocalSort sorts them. What you corrected helps it sort similar photos the same way."
-      : "Once LocalSort has sorted some photos, you can check its choices here."}</p>
-    <button class="btn primary" onclick={() => app.go({ kind: "home" })}>Go to your library</button>
+      ? t("New photos show up here after LocalSort sorts them. What you corrected helps it sort similar photos the same way.")
+      : t("Once LocalSort has sorted some photos, you can check its choices here.")}</p>
+    <button class="btn primary" onclick={() => app.go({ kind: "home" })}>{t("Go to your library")}</button>
   </div>
 {/if}

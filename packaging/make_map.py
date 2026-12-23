@@ -113,7 +113,6 @@ np.savez_compressed(
     big_at=np.array([[c["latitude"], c["longitude"]] for c in big], dtype=np.float32),
     big_people=np.array([c["pop_max"] for c in big], dtype=np.int32),
     big_name=lines_(c["name"] for c in big), big_country=lines_(c["iso_a2"] for c in big),
-    big_region=lines_((c["adm1name"] or "") for c in big),
     codes=lines_(names), countries=lines_(names.values()))
 for n in ("world.json.gz", "places.npz"):
     print(n, f"{(OUT / n).stat().st_size / 1e6:.2f} MB")

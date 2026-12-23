@@ -21,17 +21,27 @@
     zip: "M5 3.500h9l5 5v12H5ZM14 3.500v5h5M12 11v6M9.500 14.500 12 17l2.500-2.500",
     text: "M5 6.500V4.500h14v2M12 4.500v15M9.500 19.500h5",
     folder: "M3 5.500h6.500l2 2.500H21v11.500H3Z",
+    heart: "M12 20.200S3.500 15.200 3.500 9.300A4.600 4.600 0 0 1 12 6.900a4.600 4.600 0 0 1 8.500 2.400c0 5.900-8.500 10.900-8.500 10.900Z",
+    trip: "M8.500 7V4.500h7V7M3.500 7h17v12.500h-17ZM8 7v12.500M16 7v12.500",
+    best: "M4 5.500h13.500v13H4ZM20.500 8v13H7M10.700 8.300l1.100 2.300 2.500.3-1.800 1.700.5 2.500-2.300-1.200-2.200 1.200.4-2.500-1.800-1.700 2.500-.3Z",
+    turn: "M19.500 12a7.500 7.500 0 1 1-2.300-5.400M19.500 3.500v4.500H15", turnleft: "M4.500 12a7.500 7.500 0 1 0 2.300-5.400M4.500 3.500v4.500H9",
+    crop: "M7 2.500V17h14.500M2.500 7H17v14.500",
+    filter: "M3.500 6.500h17M7 12h10M10.500 17.500h3",
+    pen: "M4 20l1-4.500L16.500 4l3.500 3.500L8.500 19Z",
+    join: "M3.500 5.500H9l4 6.500h7.500M3.500 18.500H9l4-6.500M17 8.500l3.500 3.500-3.500 3.500",
+    hide: "M3 12s3.300-6 9-6 9 6 9 6-3.300 6-9 6-9-6-9-6ZM4 20 20 4",
     offline: "M12 3l7.500 3v5.500c0 4.500-3 7.700-7.500 9.500-4.500-1.800-7.500-5-7.500-9.500V6ZM8.500 12l2.500 2.500 4.500-5",
   };
   export type IconName = keyof typeof PATHS;
 </script>
 
 <script lang="ts">
-  let { name, size = 20 }: { name: IconName; size?: number } = $props();
+  let { name, size = 20, solid = false }: { name: IconName; size?: number; solid?: boolean } = $props();
 </script>
 
-<svg width={size} height={size} viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d={PATHS[name]} /></svg>
+<svg width={size} height={size} viewBox="0 0 24 24" aria-hidden="true" focusable="false" class={{ solid }}><path d={PATHS[name]} /></svg>
 
 <style>
+  .solid { fill: currentColor !important; }
   svg { flex: none; fill: none; stroke: currentColor; stroke-width: 1.8; stroke-linecap: round; stroke-linejoin: round; }
 </style>

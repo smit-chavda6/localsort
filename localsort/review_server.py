@@ -38,10 +38,14 @@ from .places import date_taken, name_of, position
 from .quality import DEFAULT_BLUR_THRESHOLD
 from .vault import Vault, VaultError
 from . import aidetect
+from . import bestshot
 from . import faces as face_data
 from . import display
+from . import edit
 from . import export as exporter
+from . import find
 from . import quick
+from . import trips
 
 AUTO_LOCK_SECONDS = 600  # the locked folder closes again after 10 idle minutes
 
@@ -87,6 +91,11 @@ class ReviewApp:
         self._groups: list[dict] | None = None  # duplicate groups, cached until a change
         self.pictures = PictureSearch(clip) if clip is not None else None
         self._data_version = None
+        self._trips: list[dict] | None = None  # trips and events, cached until a change
+        self._trip_undo: dict[str, tuple] = {}
+        self._moments: list[list[int]] | None = None  # shots of the same moment, same
+        self._judging = False  # looking at sharpness and eyes
+        self._unjudged: set[int] = set()  # photos that couldn't be looked at
         self._dating = False  # reading dates and places of an older library
         self.vault = Vault(self.dest)
         self._open_vault = None  # OpenVault while unlocked; private key in memory only
@@ -96,6 +105,8 @@ class ReviewApp:
     def _changed(self) -> None:
         """Call (holding the lock) after any change to the library."""
         self._groups = None
+        self._trips = None
+        self._moments = None
         if self.pictures:
             self.pictures.invalidate()
 
@@ -275,6 +286,7 @@ class ReviewApp:
         """Photos for an export link's filters, a label for the file name, keep_location."""
         get = lambda k: (query.get(k) or [None])[0]
         folder, person, q, year = get("folder"), get("person"), get("q"), get("year")
+        filters = find.Filters.from_query(query)
         keep = get("keep_location") == "1"
         person_id = int(person) if person and person.isdigit() else None
         y = int(year) if year and year.isdigit() else None
@@ -282,7 +294,16 @@ class ReviewApp:
             face_data.ensure_tables(self.index.db)
             items = exporter.select(self.index, [folder] if folder else None, y, person_id,
                                     q[:200] if q else None, self.pictures.clip if self.pictures else None)
-            label = folder or "All photos"
+            if filters.place or filters.favourite or filters.trip or len(filters.people) > 1:
+                allowed = set(find.matching(self.index, filters))
+                items = [i for i in items if i["id"] in allowed]
+            label = folder or ("Favourites" if filters.favourite else "All photos")
+            if filters.place:
+                label = next(p for p in filters.place.split("|") if p)
+            if filters.trip:
+                trip = next((g for g in self._all_trips() if g["id"] == filters.trip), None)
+                place = trip and next((v for v in (trip["places"] or [{}])[0].values() if v), None)
+                label = (trip and trip["name"]) or place or "Trip"
             if person_id is not None:
                 row = self.index.db.execute("SELECT name FROM people WHERE id=?",
                                             (person_id,)).fetchone()
@@ -308,8 +329,51 @@ class ReviewApp:
     def _duplicate_groups(self) -> list[dict]:
         # Caller holds the lock.
         if self._groups is None:
-            self._groups = find_groups(self.index, self.similarity)
+            # Shots of one moment have their own screen, which knows what to look for.
+            shots = [set(m) for m in self._same_moment()]
+            self._groups = [g for g in find_groups(self.index, self.similarity) if g["kind"] == "exact"
+                            or not any({i["id"] for i in g["items"]} <= m for m in shots)]
         return self._groups
+
+    # --- best shot ------------------------------------------------------------
+    def _same_moment(self) -> list[list[int]]:
+        # Caller holds the lock.
+        if self._moments is None:
+            self._moments = bestshot.moments(self.index)
+        return self._moments
+
+    def best_shots(self) -> dict:
+        """Shots of the same moment, the one to keep, and why. `left`: photos still being looked at."""
+        with self.lock:
+            self._sync()
+            groups = [[i for i in map(self.index.get, ids) if i and Path(i["dest"]).is_file()]
+                      for ids in self._same_moment()]
+        groups = [g for g in groups if len(g) > 1]
+        todo = [(i["id"], i["dest"]) for g in groups for i in g
+                if (i["judged"] or {}).get("v") != bestshot.VERSION and i["id"] not in self._unjudged]
+        if todo and not self._judging:
+            self._judging = True
+            threading.Thread(target=self._judge, args=(todo,), daemon=True).start()
+        out, waiting = [], {i for i, _ in todo}
+        for g in groups:
+            if any(i["id"] in waiting for i in g):
+                continue  # no suggestion before all its photos were looked at
+            keep, notes = bestshot.rank(g)
+            out.append({"kind": "moment", "keep": keep, "notes": notes, "images": [self._public(i) for i in g]})
+        out.sort(key=lambda g: g["images"][0]["taken"] or "", reverse=True)
+        return {"groups": out, "left": len(todo)}
+
+    def _judge(self, todo: list[tuple[int, str]]) -> None:
+        try:
+            for image_id, path in todo:
+                try:
+                    bestshot.judge(self.index, image_id, path, self.lock)
+                except sqlite3.Error:
+                    return  # the library was closed meanwhile; it continues next time
+                except Exception:
+                    self._unjudged.add(image_id)  # missing or damaged
+        finally:
+            self._judging = False
 
     # --- data --------------------------------------------------------------
     def summary(self) -> dict:
@@ -317,12 +381,15 @@ class ReviewApp:
             self._sync()
             counts = self.index.category_counts()
             groups = self._duplicate_groups()
+            shots = len(self._same_moment())
             blurry = len(self.index.blurry(self.blur_threshold))
             trashed = self.index.trashed()
             own = self.index.folders()
             new_folders = self.index.new_folders()
             also = self.index.also_counts()
             mains = self._main_totals(counts)
+            favourites = self.index.db.execute(
+                "SELECT COUNT(*) FROM images WHERE favourite=1 AND action IN ('copied','moved')").fetchone()[0]
         total = sum(c["total"] for c in counts.values())  # each photo once
         for name, n in also.items():
             counts.setdefault(name, {"total": 0, "unreviewed": 0})["total"] += n
@@ -343,6 +410,8 @@ class ReviewApp:
                 "reclaimable": reclaimable_bytes(groups),
             },
             "blurry": blurry,
+            "favourites": favourites,
+            "best_shots": shots,
             "trash": {"count": len(trashed), "bytes": sum(t.get("size") or 0 for t in trashed)},
             "locked": self.vault_status(),
             "people": self._people_count(),
@@ -482,7 +551,7 @@ class ReviewApp:
             {"category": g["category"], "choices": g["choices"], "doubtful": g["doubtful"],
              "images": [self._public(i) for i in g["items"]]} for g in now]}
 
-    BATCH_ACTIONS = ("file", "trash", "restore", "sharp", "lock", "undo")
+    BATCH_ACTIONS = ("file", "trash", "restore", "sharp", "lock", "undo", "favourite", "unfavourite")
 
     def batch(self, body: dict) -> dict:
         """Do one thing to many photos. One that fails doesn't stop the others.
@@ -516,6 +585,10 @@ class ReviewApp:
                     self.undo_review(image_id, it)
                 elif action == "lock":
                     self.lock_photo(image_id)
+                elif action in ("favourite", "unfavourite"):
+                    if old["favourite"] == (action == "favourite"):
+                        continue  # nothing to change, so nothing to undo
+                    self.favourite(image_id, action == "favourite")
                 else:
                     self.act(image_id, action)
                 done.append(image_id)
@@ -589,6 +662,8 @@ class ReviewApp:
         with self.lock:
             if view == "todo":
                 items = self.index.list_images(unreviewed_only=True)
+            elif view == "favourites":
+                items = self.index.list_images(favourites=True)
             elif view == "category" and category:
                 items = self.index.list_images(category=category, also=True)
             else:
@@ -601,7 +676,88 @@ class ReviewApp:
             items = [self.index.get(i) for i in ids[:5000]]
         return [self._public(i) for i in items if i and i["action"] in ("copied", "moved")]
 
+    # --- favourites, turning and cropping -------------------------------------
+    def favourite(self, image_id: int, on: bool) -> dict:
+        with self.lock:
+            return self._public(self.index.set_favourite(image_id, on))
+
+    def edit(self, image_id: int, change: dict | None) -> tuple[dict, dict | None]:
+        """Turn or crop a photo (None: the original again). (photo, the edit before)."""
+        with self.lock:
+            old = self.index.get(image_id)
+            item = edit.apply(self.dest, self.index, image_id, change, self.embedder)
+            self._changed()
+            return self._public(item), old["edited"]
+
+    # --- trips and events -------------------------------------------------------
+    def _all_trips(self) -> list[dict]:
+        # Caller holds the lock.
+        if self._trips is None:
+            self._trips = trips.all_groups(self.index)
+        return self._trips
+
+    def trips(self) -> dict:
+        """Every trip and event with a few photos that show it. Private photos are never those."""
+        with self.lock:
+            self._sync()
+            groups = self._all_trips()
+            waiting = len(self.index.undated())
+            looks = {i: (self._private(cat, sharp, ok), fav) for i, cat, sharp, ok, fav in self.index.db.execute(
+                "SELECT id, category, sharpness, blur_ok, favourite FROM images"
+                " WHERE action IN ('copied','moved')")}
+        if waiting:
+            self._read_dates_and_places()
+        out = []
+        for g in groups:
+            open_ = [i for i in g["ids"] if i in looks and not looks[i][0]]
+            covers = [i for i in open_ if looks[i][1]][:4]  # the ones you love, then spread over time
+            rest = [i for i in open_ if i not in covers]
+            need = min(4 - len(covers), len(rest))
+            covers += [rest[int((k + 0.5) * len(rest) / need)] for k in range(need)]
+            out.append({**{k: v for k, v in g.items() if k != "ids"}, "photos": len(g["ids"]),
+                        "covers": sorted(covers, key=g["ids"].index)})
+        return {"trips": out, "waiting": waiting}
+
+    def trip(self, trip_id: str) -> dict:
+        with self.lock:
+            self._sync()
+            group = next((g for g in self._all_trips() if g["id"] == trip_id), None)
+            if group is None:
+                raise KeyError(trip_id)
+            return {"trip": {**{k: v for k, v in group.items() if k != "ids"}, "photos": len(group["ids"])},
+                    "images": [self._public(i) for i in map(self.index.get, group["ids"]) if i]}
+
+    def change_trip(self, body: dict) -> dict:
+        """{what, trips, name?, photos?} -> {id, undo}; {undo} puts things back."""
+        with self.lock:
+            if "undo" in body:
+                before = self._trip_undo.pop(str(body["undo"]), None)
+                if before is None:
+                    raise ValueError("This can't be undone any more.")
+                trips.put_back(self.index, before)
+                self._trips = None
+                return {}
+            ids, photos, name = body.get("trips"), body.get("photos") or [], body.get("name")
+            if (not isinstance(ids, list) or not all(isinstance(i, str) for i in ids)
+                    or not isinstance(photos, list) or not all(type(i) is int for i in photos)
+                    or not (name is None or isinstance(name, str))):
+                raise ValueError("bad request")
+            before = trips.snapshot(self.index)
+            trip_id = trips.change(self.index, str(body.get("what")), ids, name, photos)
+            self._trips = None
+            key = secrets.token_hex(8)
+            self._trip_undo[key] = before
+            while len(self._trip_undo) > 50:
+                self._trip_undo.pop(next(iter(self._trip_undo)))
+            return {"id": trip_id, "undo": key}
+
     # --- map and timeline ---------------------------------------------------
+    def _private(self, category: str, sharp, blur_ok) -> bool:
+        """Never shown as a cover: documents, screenshots, unsure and blurry photos."""
+        main = category.split("/", 1)[0]
+        return (main == REVIEW_FOLDER or is_sensitive(main) or main in OCR_CATEGORIES
+                or (sharp is not None and sharp < self.blur_threshold and not blur_ok))
+
     def moments(self) -> dict:
         """When and where every photo was taken, in a compact form.
 
@@ -619,8 +775,7 @@ class ReviewApp:
         photos, places, mains = [], {}, {}
         for image_id, taken, dated, cat, lat, lon, sharp, blur_ok in rows:
             main = cat.split("/", 1)[0]
-            private = (main == REVIEW_FOLDER or is_sensitive(main) or main in OCR_CATEGORIES
-                       or (sharp is not None and sharp < self.blur_threshold and not blur_ok))
+            private = self._private(cat, sharp, blur_ok)
             place = -1
             if lat is not None and lon is not None:
                 n = name_of(lat, lon)
@@ -690,25 +845,46 @@ class ReviewApp:
             "no_text": item.get("no_text", False),
             "together": item.get("together", False),
             "also": item.get("also", []),
+            "favourite": item.get("favourite", False),
+            "edited": item.get("edited"),
             "ai": aidetect.of(item),
         }
 
-    def search(self, query: str) -> dict:
-        """Text matches first, then photos that look like the words, then weaker guesses."""
+    def search(self, query: str, filters: find.Filters | None = None, read: bool = False) -> dict:
+        """Text matches first, then photos that look like the words, then weaker guesses.
+
+        `read`: names, places and years among the words become filters."""
         with self.lock:
             self._sync()
+            asked, only, people = query, None, None
+            face_data.ensure_tables(self.index.db)
+            if read and not filters:
+                filters, query = find.read(self.index, query)
+                if filters and not find.matching(self.index, filters):
+                    filters, query = None, asked  # nothing fits: they were just words
+                elif filters and filters.people and not query:
+                    people = [p for p in face_data.list_people(self.index) if p["id"] in filters.people]
+            if filters:
+                ids = find.matching(self.index, filters)
+                only = set(ids)
+            extra = {"filters": filters.public() if filters else None, "words": query,
+                     "picture_search": self.pictures is not None}
+            if filters and not query:
+                return {"text": [], "maybe": [], "people": people or [], **extra,
+                        "pictures": [{**self._public(i), "why": "filter"} for i in map(self.index.get, ids) if i]}
             text_hits = []
-            for item, words in self.index.search(query):
+            for item, words in self.index.search(query, limit=300 if only is None else 100_000):
+                if only is not None and item["id"] not in only:
+                    continue
                 pub = self._public(item)
                 pub["snippet"] = snippet(self.index.text(item["id"]) or "", words)
                 pub["why"] = "text"
                 text_hits.append(pub)
             shown = {h["id"] for h in text_hits}
-            face_data.ensure_tables(self.index.db)
-            people = face_data.people_named(self.index, query)
+            people = [] if filters else face_data.people_named(self.index, query)
             # A name you gave someone: show them, not photos that merely "look like"
             # the name (the picture model would guess at strangers).
-            matches, maybe = (self.pictures.search(self.index, query)
+            matches, maybe = (self.pictures.search(self.index, query, only=only)
                               if self.pictures and not people else ([], []))
 
             def pics(pairs, why):
@@ -726,8 +902,14 @@ class ReviewApp:
                 "pictures": pics(matches, "looks"),
                 "maybe": pics(maybe, "maybe"),
                 "people": people,
-                "picture_search": self.pictures is not None,
+                **extra,
             }
+
+    def filter_options(self) -> dict:
+        with self.lock:
+            self._sync()
+            face_data.ensure_tables(self.index.db)
+            return find.options(self.index)
 
     def text(self, image_id: int) -> str | None:
         if self.is_locked(image_id):
@@ -799,6 +981,14 @@ class ReviewApp:
                                None if together is None else bool(together), suggested)
             self._changed()
         return self._public(item)
+
+    def original_path(self, image_id: int) -> Path | None:
+        """The photo before it was turned or cropped."""
+        with self.lock:
+            item = self.index.get(image_id)
+            if item and item["edited"] and item["action"] in ("copied", "moved"):
+                return edit.original_of(self.dest, image_id)
+        return self.image_path(image_id)
 
     def image_path(self, image_id: int) -> Path | None:
         with self.lock:
@@ -929,7 +1119,14 @@ def make_handler(app: ReviewApp, port_ref: dict, control=None):
                     return self._json(200, app.quick(count_only=True))
                 if rest == "api/search":
                     q = (query.get("q") or [""])[0][:200]
-                    return self._json(200, {"query": q, **app.search(q)})
+                    return self._json(200, {"query": q, **app.search(
+                        q, find.Filters.from_query(query), read=(query.get("read") or [""])[0] == "1")})
+                if rest == "api/filters":
+                    return self._json(200, app.filter_options())
+                if rest == "api/trips":
+                    return self._json(200, app.trips())
+                if rest == "api/trip":
+                    return self._json(200, app.trip((query.get("id") or [""])[0]))
                 parts = rest.split("/")
                 if len(parts) == 4 and parts[:2] == ["api", "images"] and parts[2].isdigit() \
                         and parts[3] == "text":
@@ -952,6 +1149,8 @@ def make_handler(app: ReviewApp, port_ref: dict, control=None):
                     return self._send(200, data, "image/jpeg")
                 if rest == "api/locked":
                     return self._json(200, {**app.locked_list(), **app.vault_status()})
+                if rest == "api/best-shots":
+                    return self._json(200, app.best_shots())
                 if rest == "api/duplicates":
                     return self._json(200, {"groups": app.duplicates()})
                 if rest == "api/blurry":
@@ -978,7 +1177,8 @@ def make_handler(app: ReviewApp, port_ref: dict, control=None):
                             return self._error(403, "The locked folder is closed.")
                         src = io.BytesIO(got[1])
                     else:
-                        src = app.image_path(int(raw_id))
+                        first = (query.get("original") or [""])[0] == "1"
+                        src = app.original_path(int(raw_id)) if first else app.image_path(int(raw_id))
                         if src is None:
                             return self._error(404, "image missing")
                     data, ctype = display.picture(src, full=(query.get("full") or [""])[0] == "1")
@@ -1098,6 +1298,22 @@ def make_handler(app: ReviewApp, port_ref: dict, control=None):
                     item = app.also(int(parts[2]), body.get("category"), bool(body.get("on", True)),
                                     bool(body.get("undo")))
                     return self._json(200, {"image": item, "summary": app.summary()})
+                # api/images/<id>/favourite {on}
+                if (len(parts) == 4 and parts[:2] == ["api", "images"] and parts[2].isdigit()
+                        and parts[3] == "favourite"):
+                    item = app.favourite(int(parts[2]), bool(body.get("on", True)))
+                    return self._json(200, {"image": item, "summary": app.summary()})
+                # api/images/<id>/edit {edit: {turn, crop} | null}
+                if (len(parts) == 4 and parts[:2] == ["api", "images"] and parts[2].isdigit()
+                        and parts[3] == "edit"):
+                    wanted = body.get("edit")
+                    if wanted is not None and not isinstance(wanted, dict):
+                        return self._error(400, "bad edit")
+                    item, before = app.edit(int(parts[2]), wanted)
+                    return self._json(200, {"image": item, "before": before, "summary": app.summary()})
+                # api/trips {what, trips, name?, photos?} | {undo}
+                if rest == "api/trips":
+                    return self._json(200, app.change_trip(body))
                 # api/images/<id>/ai: does it look AI-made?
                 if (len(parts) == 4 and parts[:2] == ["api", "images"] and parts[2].isdigit()
                         and parts[3] == "ai"):

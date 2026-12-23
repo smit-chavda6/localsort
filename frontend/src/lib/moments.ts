@@ -1,4 +1,5 @@
 import { api } from "./api";
+import { language, t } from "./i18n.svelte";
 
 /** When and where one photo was taken. */
 export interface Moment {
@@ -30,15 +31,20 @@ export async function loadMoments(): Promise<Moments> {
   };
 }
 
-export const placeName = (p: Place | null) => (p ? p.town || p.country || "At sea" : "");
+export const placeName = (p: Place | null) => (p ? p.town || p.region || p.country || t("At sea") : "");
 
-const month = new Intl.DateTimeFormat(undefined, { month: "long", year: "numeric" });
-const short = new Intl.DateTimeFormat(undefined, { month: "short" });
-const day = new Intl.DateTimeFormat(undefined, { weekday: "long", day: "numeric", month: "long" });
+const formats = new Map<string, Intl.DateTimeFormat>();
+function format(name: string, how: Intl.DateTimeFormatOptions): Intl.DateTimeFormat {
+  const key = `${name} ${language.locale}`;
+  return formats.get(key) ?? formats.set(key, new Intl.DateTimeFormat(language.locale, how)).get(key)!;
+}
 const local = (key: string) => new Date(Number(key.slice(0, 4)), Number(key.slice(5, 7) || 1) - 1, Number(key.slice(8, 10) || 1));
-export const monthName = (key: string) => month.format(local(key));
-export const monthShort = (m: number) => short.format(new Date(2023, m, 1));
-export const dayName = (key: string) => day.format(local(key));
+export const monthName = (key: string) => format("month", { month: "long", year: "numeric" }).format(local(key));
+export const monthShort = (m: number) => format("short", { month: "short" }).format(new Date(2023, m, 1));
+export const dayName = (key: string) => format("day", { weekday: "long", day: "numeric", month: "long" }).format(local(key));
+/** "10 to 14 March 2025", written the way this language does. */
+export const span = (from: string, to: string) =>
+  format("span", { day: "numeric", month: "long", year: "numeric" }).formatRange(local(from), local(to));
 
 /** The photo that stands for a group: a good one from the middle, or none if all are private. */
 export function cover(list: Moment[]): Moment | null {

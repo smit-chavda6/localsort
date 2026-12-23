@@ -1,0 +1,54 @@
+# Texts LocalSort's engine (Python) shows in the app: progress, and what went wrong.
+Getting ready
+Sorting photos
+Sorting your photos
+Sorting new photos
+Sorting unchecked photos again
+Sorting again
+Finding faces
+Checking for AI pictures
+Reading text in photos
+Saving ZIP
+Saving the ZIP
+Done
+Downloading the AI model that sorts photos
+Downloading face grouping
+Downloading the AI-picture check
+The download was stopped.
+The download didn't finish. Check the internet connection and try again.
+Choose a library folder first.
+Choose where the sorted library should go.
+Can't find the photo folder.
+The library can't be the same folder as your photos.
+Add at least one folder with photos.
+Add a photo folder in Settings first.
+Choose your photos first.
+Download the AI-picture check first.
+Download face grouping first.
+Text reading isn't installed in this copy of LocalSort.
+Choose a passphrase.
+This library already has a locked folder.
+Set up the locked folder first.
+This photo isn't in the library any more.
+Choose its main folder first.
+Choose some photos first.
+Choose a folder for it first.
+Keep at least one photo from the group.
+This can't be undone any more.
+The photo is already in this folder.
+A folder can have one level of subfolder: Main/Sub.
+Folder names can be at most 60 characters.
+This photo is in the trash. Restore it first.
+Restore this photo from the trash before locking it.
+LocalSort can't change moving pictures.
+That crop is too small.
+Choose at least two to join.
+The locked folder is closed.
+Wrong passphrase or recovery key.
+This photo is no longer in the library.
+Something went wrong.
+This photo was moved to the trash; restore it instead.
+Folder names starting with _ are kept for LocalSort itself.
+This photo is no longer in its folder.
+The original of this photo is missing, so it can't be changed again.
+Folder names can't be empty, start or end with a dot, or contain < > : " \ | ? *

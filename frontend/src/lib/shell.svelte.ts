@@ -1,4 +1,5 @@
 import { ApiError, api } from "./api";
+import { language, plural, say, t, type LangChoice } from "./i18n.svelte";
 import { app } from "./state.svelte";
 import { folderLabel } from "./folders";
 
@@ -22,7 +23,7 @@ export interface Job {
     new_folders?: string[]; missing?: string[];
     stopped?: boolean; found?: number;
     faces?: number; people?: number; scanned?: number;
-    saved?: string; photos?: number;
+    saved?: string; photos?: number; part?: "model" | "faces" | "ai";
     moved?: number; before?: { id: number; category: string; to: string }[];
   };
   error: string | null;
@@ -40,6 +41,8 @@ export interface Settings {
   watch: boolean;
   theme: "system" | "light" | "dark";
   tile: number;
+  on_this_day: boolean;
+  language: LangChoice;
 }
 
 export interface ShellState {
@@ -47,6 +50,7 @@ export interface ShellState {
   pickers: boolean;
   model_ready: boolean;
   faces_ready: boolean;
+  ai_ready: boolean;
   ocr_ready: boolean;
   library: string | null;
   /** The sync service that uploads the library folder, if any. */
@@ -97,6 +101,7 @@ class Shell {
   private apply(s: ShellState) {
     const before = this.state?.job;
     this.state = s;
+    language.choice = s.settings.language;
     const job = s.job;
     app.sorting = job?.state === "running" && job.kind === "sort";
     if (job && job.state !== "running" && this.seenJob !== job.id) {
@@ -112,29 +117,30 @@ class Shell {
   /** A task just ended: refresh the library and say how it went. */
   private finished(job: Job) {
     void app.changed().catch(() => {});
-    if (job.state === "failed") { app.notify(job.error ?? "Something went wrong", { error: true }); return; }
+    if (job.state === "failed") { app.notify(say(job.error ?? "") || t("Something went wrong"), { error: true }); return; }
     const r = job.result;
     if (job.kind === "sort") {
-      const parts = [r.stopped ? `Stopped after ${r.sorted ?? 0} photos` : r.sorted ? `Sorted ${r.sorted} photo${r.sorted === 1 ? "" : "s"}` : "No new photos"];
-      if (r.new_folders?.length) parts.push(`new folder${r.new_folders.length === 1 ? "" : "s"}: ${r.new_folders.map(folderLabel).join(", ")}`);
-      if (r.errors) parts.push(`${r.errors} couldn't be opened`);
-      if (r.missing?.length) parts.push(`couldn't find ${r.missing.join(", ")}`);
-      app.notify(parts.join("; "));
+      const parts = [r.stopped ? t("Stopped after {photos}", { photos: plural(r.sorted ?? 0, "photo") }) : r.sorted ? t("Sorted {photos}", { photos: plural(r.sorted, "photo") }) : t("No new photos")];
+      if (r.new_folders?.length) parts.push(`${plural(r.new_folders.length, "new folder")}: ${r.new_folders.map(folderLabel).join(", ")}`);
+      if (r.errors) parts.push(t("{n} couldn't be opened", { n: r.errors }));
+      if (r.missing?.length) parts.push(t("couldn't find {folders}", { folders: r.missing.join(", ") }));
+      if (job.error) parts.push(say(job.error));
+      app.notify(parts.join("; "), { error: Boolean(job.error) });
     } else if (job.kind === "refile") {
       const before = r.before ?? [];
-      if (!before.length) { app.notify("Every photo is already where LocalSort would put it"); return; }
-      app.notify(`Moved ${before.length} photo${before.length === 1 ? "" : "s"} to a better folder`,
-        { undo: { label: "sorted again", run: async () => { await api("api/batch", { action: "undo", items: before }); } } });
+      if (!before.length) { app.notify(t("Every photo is already where LocalSort would put it")); return; }
+      app.notify(t("Moved {photos} to a better folder", { photos: plural(before.length, "photo") }),
+        { undo: { label: t("sorted again"), run: async () => { await api("api/batch", { action: "undo", items: before }); } } });
     } else if (job.kind === "ai") {
-      app.notify(`${r.stopped ? "Stopped. Checked" : "Checked"} ${r.scanned ?? 0} photos: ${r.found ?? 0} made with AI, or likely`);
+      app.notify((r.stopped ? t("Stopped.") + " " : "") + t("Checked {photos}: {n} made with AI, or likely", { photos: plural(r.scanned ?? 0, "photo"), n: r.found ?? 0 }));
     } else if (job.kind === "faces") {
-      app.notify(`Checked ${r.scanned ?? 0} photos for faces`);
+      app.notify(t("Checked {photos} for faces", { photos: plural(r.scanned ?? 0, "photo") }));
     } else if (job.kind === "text") {
-      app.notify(`Read ${r.scanned ?? 0} photos, ${r.found ?? 0} with text. Search finds their words now`);
+      app.notify(t("Read {photos}, {n} with text. Search finds their words now", { photos: plural(r.scanned ?? 0, "photo"), n: r.found ?? 0 }));
     } else if (job.kind === "export" && r.saved) {
-      app.notify(`Saved ${r.photos} photos to ${r.saved}`);
+      app.notify(t("Saved {photos} to {file}", { photos: plural(r.photos ?? 0, "photo"), file: r.saved }));
     } else if (job.kind === "download") {
-      app.notify("The AI model is ready");
+      app.notify(r.part === "faces" ? t("Face grouping is ready") : r.part === "ai" ? t("The AI-picture check is ready") : t("The AI model is ready"));
     }
   }
 
@@ -147,9 +153,9 @@ class Shell {
   }
 
   /** Ask for a folder with the computer's own picker; null if cancelled or unavailable. */
-  async pickFolder(start?: string): Promise<string | null> {
+  async pickFolder(start?: string, title?: string): Promise<string | null> {
     if (!this.state?.pickers) return null;
-    const r = await api<{ path: string | null }>("api/app/pick", { start });
+    const r = await api<{ path: string | null }>("api/app/pick", { start, title });
     return r.path;
   }
 }

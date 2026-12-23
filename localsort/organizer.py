@@ -22,6 +22,7 @@ from typing import Callable, Iterable, Protocol
 import numpy as np
 from PIL import Image
 
+from . import edit
 from .categories import SENSITIVE_CATEGORIES
 from .model import EMBED_MODEL, main_of
 from .learning import ExampleBank, Habits, Lessons, apply_examples, apply_habits, to_blob
@@ -203,6 +204,9 @@ class Index:
             ("ai_mark", "TEXT"),  # what the file itself says about AI
             ("ai_model", "TEXT"),  # which detector looked; NULL = not checked
             ("together", "INTEGER DEFAULT 0"),  # v0.18: filed with photos taken around it
+            ("favourite", "INTEGER DEFAULT 0"),  # v0.19: you pressed the heart
+            ("edited", "TEXT"),  # how it was turned and cropped (edit.py)
+            ("judged", "TEXT"),  # how sharp and open-eyed the faces are (bestshot.py)
         ):
             if col not in have:
                 self.db.execute(f"ALTER TABLE images ADD COLUMN {col} {decl}")
@@ -217,6 +221,9 @@ class Index:
             for (image_id,) in self.db.execute(f"SELECT id FROM images WHERE {LIVE}").fetchall():
                 self.suggest_second(image_id)
             self.db.execute("PRAGMA user_version = 18")
+        from .trips import SCHEMA as TRIPS
+
+        self.db.executescript(TRIPS)
         # Files a watch folder has already handled (so it needn't re-read them).
         self.db.execute(
             "CREATE TABLE IF NOT EXISTS watch_seen (path TEXT PRIMARY KEY, size INTEGER,"
@@ -298,7 +305,17 @@ class Index:
         return "a.origin IN ('you', 'auto')" if self.auto_also else "a.origin = 'you'"
 
     def forget_also(self, image_id: int) -> None:
+        """A photo left the library for good: so do its other folders and its trip."""
         self.db.execute("DELETE FROM also WHERE image_id=?", (image_id,))
+        self.db.execute("DELETE FROM trip_photos WHERE image_id=?", (image_id,))
+
+    def set_favourite(self, image_id: int, on: bool) -> dict:
+        self.db.execute(f"UPDATE images SET favourite=? WHERE id=? AND {LIVE}", (int(on), image_id))
+        self.db.commit()
+        item = self.get(image_id)
+        if item is None:
+            raise KeyError(image_id)
+        return item
 
     def suggest_second(self, image_id: int) -> None:
         """Work out again which other folder fits this photo too, if any. Photos you
@@ -339,7 +356,7 @@ class Index:
         "id, dest, category, confidence, scores, taken, reviewed, corrected_from, learned,"
         " sensitive, embedding IS NOT NULL, sharpness, width, height, size, blur_ok, action,"
         " trashed_from, sha256, ocr_done, ocr_text IS NOT NULL AND ocr_text != '', filed_by_text,"
-        " no_text, ai_score, ai_mark, ai_model, together,"
+        " no_text, ai_score, ai_mark, ai_model, together, favourite, edited, judged,"
         " (SELECT group_concat(a.origin || ':' || a.category, char(10)) FROM also a"
         " WHERE a.image_id=images.id AND a.origin<>'no' AND a.category<>images.category)"
     )
@@ -349,18 +366,20 @@ class Index:
                 "corrected_from", "learned", "sensitive", "has_embedding", "sharpness",
                 "width", "height", "size", "blur_ok", "action", "trashed_from", "sha256",
                 "ocr_done", "has_text", "filed_by_text", "no_text", "ai_score", "ai_mark", "ai_model",
-                "together", "also")
+                "together", "favourite", "edited", "judged", "also")
         d = dict(zip(keys, row))
         d["scores"] = json.loads(d["scores"] or "{}")
         for k in ("reviewed", "learned", "sensitive", "has_embedding", "blur_ok", "ocr_done",
-                  "has_text", "filed_by_text", "no_text", "together"):
+                  "has_text", "filed_by_text", "no_text", "together", "favourite"):
             d[k] = bool(d[k])
+        d["edited"], d["judged"] = (json.loads(d[k]) if d[k] else None for k in ("edited", "judged"))
         also = [x.partition(":")[::2] for x in (d["also"] or "").split("\n") if x]
         d["also"] = sorted(c for origin, c in also if origin == "you" or self.auto_also)
         return d
 
     def list_images(self, category: str | None = None, unreviewed_only: bool = False,
-                    max_confidence: float | None = None, also: bool = False) -> list[dict]:
+                    max_confidence: float | None = None, also: bool = False,
+                    favourites: bool = False) -> list[dict]:
         """`also`: with photos that are only listed in this folder (see set_also)."""
         q = f"SELECT {self.COLUMNS} FROM images WHERE {LIVE}"
         args: list = []
@@ -378,6 +397,8 @@ class Index:
             q += f" AND ({where})"
         if unreviewed_only:
             q += " AND reviewed=0"
+        if favourites:
+            q += " AND favourite=1"
         if max_confidence is not None:
             q += " AND confidence<?"
             args.append(max_confidence)
@@ -477,11 +498,13 @@ class Index:
     # --- duplicates, blur, trash -------------------------------------------
     def live_with_embeddings(self) -> list[tuple[int, bytes | None, str]]:
         """(id, fingerprint or None, sha256) of photos in the library. Fingerprints
-        made by an older model are left out: they can't be compared."""
+        made by an older model are left out: they can't be compared. An edited photo
+        is no longer an exact copy of the ones it came from."""
         from .model import EMBED_MODEL
 
         return [(i, e if m == EMBED_MODEL else None, sha) for i, e, sha, m in self.db.execute(
-            f"SELECT id, embedding, sha256, embed_model FROM images WHERE {LIVE} ORDER BY id")]
+            "SELECT id, embedding, sha256 || COALESCE(edited, ''), embed_model FROM images"
+            f" WHERE {LIVE} ORDER BY id")]
 
     def pixel_signatures(self) -> dict[int, bytes]:
         return {i: p for i, p in self.db.execute(
@@ -1063,6 +1086,7 @@ def empty_trash(dest: Path) -> int:
             n += 1
         index.db.execute("UPDATE images SET action='deleted' WHERE id=?", (item["id"],))
         index.forget_also(item["id"])
+        edit.forget(dest, item["id"])
         from .faces import forget_image
 
         forget_image(index.db, item["id"])
@@ -1157,7 +1181,10 @@ def lock_image(dest: Path, index: Index, image_id: int, vault) -> dict:
         "ocr_text": ocr_text,
         "action": item["action"],
         "reviewed": item["reviewed"],
+        "favourite": item["favourite"],
+        "edited": item["edited"],
     }
+    kept = edit.original_of(dest, image_id) if item["edited"] else None
     blob = vault.encrypt(path.read_bytes(), header)
     target = vault.new_file_path()
     tmp = target.with_suffix(".part")
@@ -1169,6 +1196,9 @@ def lock_image(dest: Path, index: Index, image_id: int, vault) -> dict:
 
     from .vault import best_effort_erase
 
+    if kept is not None:  # the original of an edited photo is locked with it
+        _original_blob(target).write_bytes(vault.encrypt(kept.read_bytes(), {"suffix": kept.suffix}))
+        best_effort_erase(kept)
     best_effort_erase(path)
     _remove_empty_parents(path.parent, dest)
     # Keep only what's needed to know a locked photo exists and to skip
@@ -1178,7 +1208,8 @@ def lock_image(dest: Path, index: Index, image_id: int, vault) -> dict:
         " taken=NULL, scores='{}', ocr_text=NULL, ocr_norm=NULL, ocr_done=1,"
         " embedding=NULL, corrected_from=NULL, sharpness=NULL, width=NULL, height=NULL,"
         " size=NULL, trashed_from=NULL, learned=0, filed_by_text=0, no_text=0,"
-        " lat=NULL, lon=NULL, dated=NULL, ai_score=NULL, ai_mark=NULL, ai_model=NULL, together=0 WHERE id=?",
+        " lat=NULL, lon=NULL, dated=NULL, ai_score=NULL, ai_mark=NULL, ai_model=NULL, together=0,"
+        " favourite=0, edited=NULL, judged=NULL WHERE id=?",
         (str(target), image_id),
     )
     if source:
@@ -1191,6 +1222,11 @@ def lock_image(dest: Path, index: Index, image_id: int, vault) -> dict:
     forget_image(index.db, image_id)  # face data is biometric: never kept for locked photos
     index.commit()
     return {"id": image_id, "still_unlocked": sorted(set(still))}
+
+
+def _original_blob(locked: Path) -> Path:
+    """Where the original of an edited, locked photo is (encrypted too)."""
+    return locked.with_name(locked.name + ".original")
 
 
 def locked_items(index: Index) -> list[tuple[int, Path]]:
@@ -1216,16 +1252,26 @@ def unlock_image(dest: Path, index: Index, image_id: int, opened) -> dict:
         raise ValueError("Locked photo has an invalid location.")
     target.parent.mkdir(parents=True, exist_ok=True)
     target.write_bytes(data)
+    edited, second = header.get("edited"), _original_blob(blob_path)
+    if edited and second.is_file():
+        about, original = opened.decrypt(second.read_bytes())
+        folder = edit.folder_of(dest)
+        folder.mkdir(parents=True, exist_ok=True)
+        (folder / f"{image_id}{Path('x' + about['suffix']).suffix}").write_bytes(original)
+    else:
+        edited = None
     text = header.get("ocr_text")
     index.db.execute(
         "UPDATE images SET action=?, dest=?, source=?, category=?, taken=?, ocr_text=?,"
-        " ocr_norm=?, ocr_done=?, size=?, reviewed=? WHERE id=?",
+        " ocr_norm=?, ocr_done=?, size=?, reviewed=?, favourite=?, edited=? WHERE id=?",
         (header.get("action") or "copied", str(target), header.get("source"),
          header["category"], header.get("taken"), text, normalize(text) if text else None,
-         int(text is not None), len(data), int(bool(header.get("reviewed"))), image_id),
+         int(text is not None), len(data), int(bool(header.get("reviewed"))),
+         int(bool(header.get("favourite"))), json.dumps(edited) if edited else None, image_id),
     )
     index.commit()
     blob_path.unlink(missing_ok=True)
+    second.unlink(missing_ok=True)
     return index.get(image_id)
 
 
@@ -1248,6 +1294,10 @@ def undo_last(dest: Path) -> tuple[int, int]:
             continue
         if action == "moved":
             spath.parent.mkdir(parents=True, exist_ok=True)
+            kept = edit.original_of(dest, row_id) if (index.get(row_id) or {}).get("edited") else None
+            if kept is not None:  # your own file goes back; the edited one goes beside it
+                shutil.move(str(kept), str(unique_path(spath)))
+                spath = spath.with_name(f"{spath.stem} (edited){dpath.suffix}")
             shutil.move(str(dpath), str(unique_path(spath)))
         elif action == "copied":
             if file_sha256(dpath) != sha:

@@ -64,6 +64,15 @@ def model_home() -> Path:
     return bundled_models() or Path.home() / ".localsort" / "models"
 
 
+def part_home(folder: str, file: str) -> Path:
+    """Where an optional part (faces, the AI check) is: inside the installed app if it
+    came with it, else in your own folder, where it's downloaded when you ask for it."""
+    inside = model_home() / folder
+    if os.environ.get("LOCALSORT_HOME") or (inside / file).is_file():
+        return inside
+    return Path.home() / ".localsort" / "models" / folder
+
+
 def default_model_dir() -> Path:
     return model_home() / "siglip-base-p16"
 

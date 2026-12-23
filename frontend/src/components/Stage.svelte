@@ -1,5 +1,7 @@
 <script lang="ts">
   import { thumb } from "../lib/api";
+  import { t } from "../lib/i18n.svelte";
+  import { picture } from "../lib/stamps.svelte";
   import type { Photo } from "../lib/types";
 
   // One photo, never shown larger than its real pixels unless you zoom in.
@@ -94,16 +96,16 @@
 <div class={["box", { grab: zoom > 1, grabbing: drag }]} bind:this={box} bind:clientWidth={W} bind:clientHeight={H}
      {ondblclick} {onpointerdown} {onpointermove} onpointerup={() => (drag = null)} onpointercancel={() => (drag = null)}>
   {#if photo.missing}
-    <p class="note">This file isn't in its folder any more. It may have been moved or deleted outside LocalSort.</p>
+    <p class="note">{t("This file isn't in its folder any more. It may have been moved or deleted outside LocalSort.")}</p>
   {:else if failed}
-    <p class="note">This picture can't be opened. The file may be damaged.</p>
+    <p class="note">{t("This picture can't be opened. The file may be damaged.")}</p>
   {:else}
     <div class="photo" bind:this={photoEl} style:width="{w * fit}px" style:height="{h * fit}px"
          style:transform="translate({x}px, {y}px) scale({zoom})">
       <img src={thumb(photo.id, 800 / dpr)} alt="" draggable="false" />
-      <img class="real" src="image/{photo.id}" alt={photo.name} draggable="false" onload={measured} onerror={() => (failed = true)} />
+      <img class="real" src={picture(photo.id)} alt={photo.name} draggable="false" onload={measured} onerror={() => (failed = true)} />
       {#if sharp && Math.max(w, h) > 2560}
-        <img src="image/{photo.id}?full=1" alt="" draggable="false" />
+        <img src={picture(photo.id, true)} alt="" draggable="false" />
       {/if}
     </div>
   {/if}

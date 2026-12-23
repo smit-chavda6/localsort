@@ -35,13 +35,13 @@ folders carry a small **new** mark.
 | The review screen is private too | It runs on `127.0.0.1` behind a secret link, loads nothing from the internet, and refuses requests from other websites. |
 | The model can't be swapped | Model files are pinned to an exact version and SHA-256 checksum; a changed file is refused. |
 
-The **only** time LocalSort uses the internet is `localsort setup`, which
-downloads the open-source AI models once from Hugging Face: SigLIP for sorting
-and search (~200 MB), OpenCV's two face models (~40 MB, only used if you turn on
-face grouping), and a detector for AI-made pictures (~180 MB, only used when you
-ask). It only downloads; it sends nothing about you or your
-images. After that you can
-unplug the internet for good.
+The **only** time LocalSort uses the internet is to download an open-source AI
+model, once, from Hugging Face. The installed app already has the one that sorts and
+searches (SigLIP, 214 MB). Two parts that not everyone uses are downloaded only
+when you press their button: face grouping (39 MB) and the check for AI-made
+pictures (181 MB). If you install with Python, `localsort setup` downloads them
+(`--part model`, `faces` or `ai` for just one). It only downloads; it sends nothing
+about you or your images. After that you can unplug the internet for good.
 
 ## Download (Windows and Linux)
 
@@ -54,8 +54,9 @@ page (or, for a test build, the **Actions → Installers** run's artifacts):
 - **Linux:** `LocalSort-x86_64.AppImage`. Make it executable (right-click →
   Properties → Allow executing as a program, or `chmod +x`) and double-click.
 
-Both include the AI models, so LocalSort **never connects to the internet**,
-not even once. Each download has a `.sha256` file to check it.
+Both include the AI model that sorts your photos, so they work without the
+internet. Face grouping and the AI-picture check are fetched only if you ask for
+them, and the app shows a button for each. Each download has a `.sha256` file to check it.
 
 New releases are automatic: raise `version` in `pyproject.toml` and push to
 `main`. GitHub Actions builds and tests both installers, then publishes them
@@ -112,6 +113,20 @@ colour, and that colour follows it through the whole app.
   below to see one trip. There are no streets, and names are of the nearest
   town. Photos only appear if they say where they were taken; chat apps usually
   remove that, and so do screenshots and scans.
+- **Trips**: photos taken away from home, and days with many photos, are grouped by
+  date and place, such as "Goa, March 10 – 13, 2025". Give one a name, join two, hide one,
+  or take photos out. The files stay in their folders.
+- **Favourites**: press the heart on a photo, or <kbd>H</kbd> while it's open.
+- **On this day**: Home shows photos from today's date in past years. You can
+  turn it off in Settings.
+- **Best shot**: several photos of one moment, side by side. LocalSort suggests the
+  sharpest one where nobody's eyes are closed; you decide what goes to the trash.
+- **Turn and crop**: <kbd>R</kbd> turns a photo, <kbd>C</kbd> opens the crop tool.
+  The original is kept, and **Back to the original** brings it back.
+- **Search with filters**: person, place, year, folder and favourites, on their own
+  or with words. Typing "beach Asha 2024" fills them in by itself.
+- **English, Hindi and Gujarati**: the first time and in Settings. Folder names stay as
+  they are on your disk.
 - **Timeline**: every month at a glance, with up to four of its photos; click one
   for its photos day by day. Documents, screenshots, blurry and unsure photos are
   counted but not shown there.
@@ -149,6 +164,10 @@ anything in `frontend/`, rebuild it:
 ```bash
 cd frontend && npm install && npm run check && npm run build
 ```
+
+Every text goes through `t("…")`, with its Hindi and Gujarati in
+`src/lib/lang/`. `node lang-check.mjs` finds a missing or left-over translation
+(GitHub Actions runs it too).
 
 It uses the bundled Familjen Grotesk font (SIL Open Font License, in
 `frontend/public/fonts`). It loads nothing from the internet and follows the
@@ -727,7 +746,8 @@ Built so far: auto-categorization, smart folders, local-only mode, review
 screen that learns from corrections, duplicate and blur detection with a
 recoverable trash, on-device OCR with text search, search by what's in the
 picture, an offline map and timeline, watch folders, an encrypted locked folder, on-device face grouping,
-ZIP export with location removal. A cloud mode, if ever added,
+ZIP export with location removal, trips, favourites, best shot, turn and crop,
+search filters, and Hindi and Gujarati. A cloud mode, if ever added,
 will be opt-in per folder and off by default.
 
 ## Licence

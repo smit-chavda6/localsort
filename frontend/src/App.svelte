@@ -15,6 +15,8 @@
   import QuickCheck from "./views/QuickCheck.svelte";
   import Review from "./views/Review.svelte";
   import Search from "./views/Search.svelte";
+  import TripView from "./views/TripView.svelte";
+  import Trips from "./views/Trips.svelte";
   import Settings from "./views/Settings.svelte";
   import Setup from "./views/Setup.svelte";
   import Timeline from "./views/Timeline.svelte";
@@ -22,6 +24,7 @@
   import { label } from "./lib/actions";
   import { api, bytes, plural } from "./lib/api";
   import { mainOf } from "./lib/folders";
+  import { language, t } from "./lib/i18n.svelte";
   import { shell } from "./lib/shell.svelte";
   import { app } from "./lib/state.svelte";
   import { applyTheme } from "./lib/theme";
@@ -41,6 +44,7 @@
       ready = true;
     } catch (e) { failed = e instanceof Error ? e.message : String(e); }
   }
+  $effect(() => { document.documentElement.lang = language.now; });
   $effect(() => {
     void begin();
     const t = setInterval(() => app.checkForNew(), 15000);
@@ -59,6 +63,7 @@
     const ids = $state.snapshot(v.ids);
     return () => api<{ images: Photo[] }>("api/some", { ids }).then((r) => r.images);
   });
+  const loadFavourites = images("view=favourites");
   const loadBlurry = list("api/blurry");
   const loadTrash = list("api/trash");
   const siblings = $derived.by(() => {
@@ -70,12 +75,12 @@
 
   async function emptyTrash() {
     const n = app.summary?.trash.count ?? 0;
-    const yes = await app.confirm("Empty the trash?",
-      `${plural(n, "photo")} will be deleted from the library for good. This can't be undone.`, "Delete for good", true);
+    const yes = await app.confirm(t("Empty the trash?"),
+      t("{photos} will be deleted from the library for good. This can't be undone.", { photos: plural(n, "photo") }), t("Delete for good"), true);
     if (!yes) return;
     try {
       const r = await shell.post<{ deleted: number }>("empty-trash");
-      app.notify(`Deleted ${plural(r.deleted, "photo")}`);
+      app.notify(t("Deleted {photos}", { photos: plural(r.deleted, "photo") }));
       await app.changed();
     } catch (e) { app.fail(e); }
   }
@@ -84,7 +89,7 @@
 {#if setup}
   {#if ready}<Setup ondone={async () => { await app.refresh(); setup = false; app.go({ kind: "home" }); }} />{/if}
 {:else if failed}
-  <div class="failed"><h1>LocalSort couldn't open your library</h1><p>{failed}</p><button class="btn primary" onclick={begin}>Try again</button></div>
+  <div class="failed"><h1>{t("LocalSort couldn't open your library")}</h1><p>{failed}</p><button class="btn primary" onclick={begin}>{t("Try again")}</button></div>
 {:else}
 <div class="shell">
   <Sidebar />
@@ -99,27 +104,35 @@
       {:else if v.kind === "quick"}
         <QuickCheck />
       {:else if v.kind === "all"}
-        <PhotoSet title="All photos" mode="library" load={loadAll} exportParams={new URLSearchParams()}>
-          {#snippet empty()}<div class="empty"><p>No photos yet. Choose “Add photos” to sort some.</p></div>{/snippet}
+        <PhotoSet title={t("All photos")} mode="library" load={loadAll} exportParams={new URLSearchParams()}>
+          {#snippet empty()}<div class="empty"><p>{t("No photos yet. Choose “Add photos” to sort some.")}</p></div>{/snippet}
         </PhotoSet>
+      {:else if v.kind === "favourites"}
+        <PhotoSet title={t("Favourites")} mode="library" load={loadFavourites} exportParams={new URLSearchParams({ fav: "1" })}>
+          {#snippet empty()}<div class="empty"><h2>{t("No favourites yet")}</h2><p>{t("Press the heart on a photo, or H while it's open, and it's listed here. It stays in its folder too.")}</p></div>{/snippet}
+        </PhotoSet>
+      {:else if v.kind === "trips"}
+        <Trips />
+      {:else if v.kind === "trip"}
+        {#key v.id}<TripView id={v.id} />{/key}
       {:else if v.kind === "map"}
         <MapView />
       {:else if v.kind === "timeline"}
         <Timeline />
       {:else if v.kind === "some" && loadSome}
-        <button class="btn link back" onclick={() => app.go({ kind: v.from })}><Icon name="back" size={16} /> {v.from === "map" ? "Map" : "Timeline"}</button>
+        <button class="btn link back" onclick={() => app.go({ kind: v.from })}><Icon name="back" size={16} /> {v.from === "map" ? t("Map") : v.from === "home" ? t("Home") : t("Timeline")}</button>
         {#key v.ids}
           <PhotoSet title={v.title} lede={v.lede} mode="library" load={loadSome} by={v.month ? "day" : "auto"} />
         {/key}
       {:else if v.kind === "folder" && loadFolder}
         {#key v.name}
           <PhotoSet title={label(v.name)} folder={v.name} mode="library" load={loadFolder}
-                    lede={unsure ? "LocalSort wasn't confident about these. Select some and move them, or open one and choose its folder." : ""}
+                    lede={unsure ? t("LocalSort wasn't confident about these. Select some and move them, or open one and choose its folder.") : ""}
                     exportParams={unsure ? null : new URLSearchParams({ folder: v.name })}>
             {#snippet tools()}
               {#if siblings.length > 1}
-                <div class="subs" role="group" aria-label="Subfolders">
-                  <button aria-pressed={!v.name.includes("/")} onclick={() => app.go({ kind: "folder", name: mainOf(v.name) })}>All</button>
+                <div class="subs" role="group" aria-label={t("Subfolders")}>
+                  <button aria-pressed={!v.name.includes("/")} onclick={() => app.go({ kind: "folder", name: mainOf(v.name) })}>{t("All")}</button>
                   {#each siblings as x (x.name)}
                     <button aria-pressed={x.name === v.name} onclick={() => app.go({ kind: "folder", name: x.name })}>{x.sub} <span>{x.n}</span></button>
                   {/each}
@@ -129,24 +142,26 @@
           </PhotoSet>
         {/key}
       {:else if v.kind === "search"}
-        <Search query={v.query} />
+        <Search view={v} />
       {:else if v.kind === "duplicates"}
         <Duplicates />
+      {:else if v.kind === "best"}
+        <Duplicates shots />
       {:else if v.kind === "blurry"}
-        <PhotoSet title="Blurry" mode="blurry" load={loadBlurry} lede="Photos that were taken out of focus or shaken, worst first.">
-          {#snippet empty()}<div class="empty"><h2>Nothing blurry</h2><p>Photos taken out of focus or with a shaky hand are listed here.</p></div>{/snippet}
+        <PhotoSet title={t("Blurry")} mode="blurry" load={loadBlurry} lede={t("Photos that were taken out of focus or shaken, worst first.")}>
+          {#snippet empty()}<div class="empty"><h2>{t("Nothing blurry")}</h2><p>{t("Photos taken out of focus or with a shaky hand are listed here.")}</p></div>{/snippet}
         </PhotoSet>
       {:else if v.kind === "ai"}
         <AiPictures />
       {:else if v.kind === "trash"}
-        <PhotoSet title="Trash" mode="trash" load={loadTrash}
-                  lede={app.summary?.trash.count ? `${bytes(app.summary.trash.bytes)}. Nothing is deleted until you empty the trash.` : ""}>
+        <PhotoSet title={t("Trash")} mode="trash" load={loadTrash}
+                  lede={app.summary?.trash.count ? `${bytes(app.summary.trash.bytes)}. ${t("Nothing is deleted until you empty the trash.")}` : ""}>
           {#snippet tools()}
             {#if shell.on && app.summary?.trash.count}
-              <div class="tools"><button class="btn quiet danger" onclick={emptyTrash}>Empty trash…</button></div>
+              <div class="tools"><button class="btn quiet danger" onclick={emptyTrash}>{t("Empty trash…")}</button></div>
             {/if}
           {/snippet}
-          {#snippet empty()}<div class="empty"><h2>The trash is empty</h2><p>Photos you remove wait here, so you can change your mind.</p></div>{/snippet}
+          {#snippet empty()}<div class="empty"><h2>{t("The trash is empty")}</h2><p>{t("Photos you remove wait here, so you can change your mind.")}</p></div>{/snippet}
         </PhotoSet>
       {:else if v.kind === "people"}
         <People />

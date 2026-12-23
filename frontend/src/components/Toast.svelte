@@ -1,11 +1,12 @@
 <script lang="ts">
+  import { t } from "../lib/i18n.svelte";
   import { app } from "../lib/state.svelte";
 </script>
 
 <div class={["toast", { error: app.toast?.error }]} role="status" aria-live="polite" hidden={!app.toast}>
   {#if app.toast}
     <span>{app.toast.text}</span>
-    {#if app.toast.undo}<button class="btn link" onclick={() => app.undo()}>Undo <kbd>Z</kbd></button>{/if}
+    {#if app.toast.undo}<button class="btn link" onclick={() => app.undo()}>{t("Undo")} <kbd>Z</kbd></button>{/if}
   {/if}
 </div>
 

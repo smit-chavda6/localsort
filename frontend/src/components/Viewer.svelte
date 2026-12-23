@@ -4,6 +4,7 @@
 
 <script lang="ts">
   import { tick } from "svelte";
+  import Cropper from "./Cropper.svelte";
   import Icon from "./Icon.svelte";
   import Stage from "./Stage.svelte";
   import Tab from "./Tab.svelte";
@@ -12,9 +13,11 @@
   import * as act from "../lib/actions";
   import { colorOf } from "../lib/colors";
   import { mainOf, subOf } from "../lib/folders";
+  import { mark, t } from "../lib/i18n.svelte";
   import { shell } from "../lib/shell.svelte";
   import { app } from "../lib/state.svelte";
-  import type { Photo } from "../lib/types";
+  import { stampOf } from "../lib/stamps.svelte";
+  import type { Edit, Photo } from "../lib/types";
 
   // One photo, the whole window. Decide, and it goes to its folder; the next one appears.
   let {
@@ -136,28 +139,48 @@
 
   function fileTo(category: string | null) {
     if (!photo) return;
-    if (category === null && unsure) { app.notify("Choose a folder for this one first"); return; }
+    if (category === null && unsure) { app.notify(t("Choose a folder for this one first")); return; }
     const p = photo;
     decide(() => act.file(p, category === p.category ? null : category), category ?? p.category);
   }
   async function other() {
-    const name = await app.pickFolder("Move this photo to", unsure ? null : photo?.category);
+    const name = await app.pickFolder(t("Move this photo to"), unsure ? null : photo?.category);
     if (name) fileTo(name);
   }
   /** Change the photo in place, without moving on to the next one. */
-  async function alsoIn(category: string, on: boolean) {
-    if (busy || !photo) return;
+  async function inPlace(run: (p: Photo) => Promise<Photo>): Promise<boolean> {
+    if (busy || !photo) return false;
     busy = true;
     const id = photo.id;
+    let ok = true;
     try {
-      const got = await act.also(photo, category, on);
+      const got = await run(photo);
       const at = photos.findIndex((p) => p.id === id);
       if (at >= 0) photos[at] = { ...photos[at], ...got };
-    } catch (e) { app.fail(e); }
+    } catch (e) { app.fail(e); ok = false; }
     busy = false;
+    return ok;
+  }
+  const alsoIn = (category: string, on: boolean) => inPlace((p) => act.also(p, category, on));
+
+  // ---- favourite, turn, crop
+  const own = $derived(mode !== "trash" && mode !== "locked" && !photo?.missing);
+  const heart = () => inPlace((p) => act.favourite(p, !p.favourite));
+  let cropping = $state(false);
+  $effect(() => { void photo?.id; cropping = false; });
+  /** Turn it clockwise, keeping the part you chose before. */
+  function turn() {
+    void inPlace((p) => {
+      const c = p.edited?.crop;
+      const next: Edit = { turn: ((p.edited?.turn ?? 0) + 90) % 360, crop: c ? [1 - c[1] - c[3], c[0], c[3], c[2]] : null };
+      return act.edit(p, next.turn || next.crop ? next : null);
+    });
+  }
+  async function saveEdit(e: Edit | null) {
+    if (await inPlace((p) => act.edit(p, e))) { cropping = false; root?.focus({ preventScroll: true }); }
   }
   async function addAlso() {
-    const name = await app.pickFolder("Also show this photo in", photo?.category);
+    const name = await app.pickFolder(t("Also show this photo in"), photo?.category);
     if (name && name !== photo?.category) await alsoIn(name, true);
   }
   const run = (fn: (p: Photo) => Promise<Photo | void>) => { const p = photo; if (p) decide(() => fn(p)); };
@@ -172,14 +195,15 @@
   }
   function fullscreen() {
     if (document.fullscreenElement) void document.exitFullscreen();
-    else root?.requestFullscreen?.().catch(() => app.notify("This window can't go full screen", { error: true }));
+    else root?.requestFullscreen?.().catch(() => app.notify(t("This window can't go full screen"), { error: true }));
   }
 
   function onkeydown(e: KeyboardEvent) {
     const t = e.target as HTMLElement;
     if (["INPUT", "SELECT", "TEXTAREA"].includes(t.tagName) || document.querySelector("dialog[open]")) return;
-    if (e.metaKey || e.ctrlKey || e.altKey || !photo) return;
     const k = e.key.length === 1 ? e.key.toLowerCase() : e.key;
+    const undo = k === "z" && (e.ctrlKey || e.metaKey) && !e.shiftKey;
+    if (((e.metaKey || e.ctrlKey) && !undo) || e.altKey || !photo || cropping) return;
     const enter = k === "Enter" && t.tagName !== "BUTTON";
     if (k === "ArrowRight") index = Math.min(photos.length - 1, index + 1);
     else if (k === "ArrowLeft") index = Math.max(0, index - 1);
@@ -190,7 +214,10 @@
     else if (k === "-") stage?.zoomOut();
     else if (k === "0") stage?.reset();
     else if (k === "f") fullscreen();
-    else if (k === "z") app.undo();
+    else if (own && k === "h") void heart();
+    else if (own && k === "r") turn();
+    else if (own && k === "c") cropping = true;
+    else if (k === "z") { e.preventDefault(); void app.undo(); }
     else if (k === "t" && photo.has_text) app.textPhoto = photo;
     else if (k === "?") app.keysOpen = true;
     else if (files && /^[1-9]$/.test(k)) { const c = shown[Number(k) - 1]; if (c) fileTo(c.category); }
@@ -228,75 +255,88 @@
 
 {#if photo}
 <!-- svelte-ignore a11y_no_noninteractive_element_interactions, a11y_click_events_have_key_events -->
-<div class="viewer" bind:this={root} role="region" aria-label="Photo" tabindex="-1" onclick={takeKeys}>
+<div class={["viewer", { cropping }]} bind:this={root} role="region" aria-label={t("Photo")} tabindex="-1" onclick={takeKeys}>
   <div class="bar">
     <button class="btn quiet" onclick={onclose}><Icon name="back" size={18} /> {title}</button>
     <p class="where">
-      {#if mode === "review"}{plural(photos.length, "photo")} left{#if done}, {done} checked{/if}{:else}{index + 1} of {photos.length}{/if}
+      {#if mode === "review"}{t("{photos} left", { photos: plural(photos.length, "photo") })}{#if done}, {t("{n} checked", { n: done })}{/if}{:else}{t("{a} of {b}", { a: index + 1, b: photos.length })}{/if}
     </p>
-    <div class="zoom" role="group" aria-label="Zoom">
-      <button class="btn icon" aria-label="Zoom out" title="Zoom out (-)" onclick={() => stage?.zoomOut()}><Icon name="minus" /></button>
-      <button class="btn amount" title="Fit to window (0)" onclick={() => stage?.reset()}>{percent}%</button>
-      <button class="btn icon" aria-label="Zoom in" title="Zoom in (+)" onclick={() => stage?.zoomIn()}><Icon name="plus" /></button>
+    {#if own}
+      <div class="zoom">
+        <button class={["btn icon", { loved: photo.favourite }]} aria-pressed={Boolean(photo.favourite)} disabled={busy} onclick={heart}
+                aria-label={t("Favourite")} title="{photo.favourite ? t('Take out of Favourites') : t('Add to Favourites')} (H)"><Icon name="heart" solid={Boolean(photo.favourite)} /></button>
+        <button class="btn icon" aria-label={t("Turn right")} title="{t('Turn right')} (R)" disabled={busy || cropping} onclick={turn}><Icon name="turn" /></button>
+        <button class="btn icon" aria-label={t("Turn and crop")} title="{t('Turn and crop')} (C)" aria-pressed={cropping} disabled={busy} onclick={() => (cropping = !cropping)}><Icon name="crop" /></button>
+      </div>
+    {/if}
+    <div class="zoom" role="group" aria-label={t("Zoom")}>
+      <button class="btn icon" aria-label={t("Zoom out")} title="{t('Zoom out')} (-)" disabled={cropping} onclick={() => stage?.zoomOut()}><Icon name="minus" /></button>
+      <button class="btn amount" title="{t('Fit to window')} (0)" disabled={cropping} onclick={() => stage?.reset()}>{percent}%</button>
+      <button class="btn icon" aria-label={t("Zoom in")} title="{t('Zoom in')} (+)" disabled={cropping} onclick={() => stage?.zoomIn()}><Icon name="plus" /></button>
     </div>
-    <button class="btn icon" aria-label="Full screen" title="Full screen (F)" onclick={fullscreen}><Icon name="full" /></button>
+    <button class="btn icon" aria-label={t("Full screen")} title="{t('Full screen')} (F)" onclick={fullscreen}><Icon name="full" /></button>
   </div>
 
   <div class="stage">
-    {#key photo.id}<Stage bind:this={stage} {photo} bind:percent />{/key}
-    {#if index > 0}
-      <button class="step prev" aria-label="Previous photo" onclick={() => index--}><Icon name="back" size={26} /></button>
+    {#key `${photo.id} ${stampOf(photo.id)}`}<Stage bind:this={stage} {photo} bind:percent />{/key}
+    {#if cropping}<Cropper {photo} {busy} onsave={saveEdit} onclose={() => { cropping = false; root?.focus({ preventScroll: true }); }} />{/if}
+    {#if index > 0 && !cropping}
+      <button class="step prev" aria-label={t("Previous photo")} onclick={() => index--}><Icon name="back" size={26} /></button>
     {/if}
-    {#if index < photos.length - 1}
-      <button class="step next" aria-label="Next photo" onclick={() => index++}><Icon name="next" size={26} /></button>
+    {#if index < photos.length - 1 && !cropping}
+      <button class="step next" aria-label={t("Next photo")} onclick={() => index++}><Icon name="next" size={26} /></button>
     {/if}
   </div>
 
-  <aside class="panel" aria-label="About this photo" bind:this={panel}>
+  <aside class="panel" aria-label={t("About this photo")} inert={cropping} bind:this={panel}>
     <div>
       <h2 title={photo.name}>{photo.name}</h2>
       <p class="facts">{facts}</p>
       {#if photo.folder && mode !== "locked"}
         {#if shell.on && shell.state?.pickers}
-          <button class="btn link small" onclick={reveal}>Show in its folder</button>
+          <button class="btn link small" onclick={reveal}>{t("Show in its folder")}</button>
         {/if}
       {/if}
     </div>
 
-    {#if photo.filed_by_text && !photo.reviewed}
-      <p class="note">Filed in {act.label(photo.category)} because it's mostly text.</p>
-    {:else if photo.no_text && !photo.reviewed}
-      <p class="note">It looked like a document but has no text, so it went to {act.label(photo.category)}.</p>
-    {:else if photo.learned && !photo.reviewed}
-      <p class="note">Filed like a similar photo you sorted before.</p>
-    {:else if photo.together && !photo.reviewed && !unsure}
-      <p class="note">Filed with the photos taken around the same time.</p>
-    {:else if photo.corrected_from && photo.reviewed}
-      <p class="note">You moved this here from {act.label(photo.corrected_from)}.</p>
+    {#if photo.edited && own}
+      <p class="note">{t("You changed this photo. The original is kept.")}
+        <button class="btn link small" disabled={busy} onclick={() => saveEdit(null)}>{t("Back to the original")}</button></p>
     {/if}
-    {#if photo.blurry && mode !== "blurry"}<p class="note warn">The photo itself is out of focus or shaky.</p>{/if}
+    {#if photo.filed_by_text && !photo.reviewed}
+      <p class="note">{t("Filed in {folder} because it's mostly text.", { folder: act.label(photo.category) })}</p>
+    {:else if photo.no_text && !photo.reviewed}
+      <p class="note">{t("It looked like a document but has no text, so it went to {folder}.", { folder: act.label(photo.category) })}</p>
+    {:else if photo.learned && !photo.reviewed}
+      <p class="note">{t("Filed like a similar photo you sorted before.")}</p>
+    {:else if photo.together && !photo.reviewed && !unsure}
+      <p class="note">{t("Filed with the photos taken around the same time.")}</p>
+    {:else if photo.corrected_from && photo.reviewed}
+      <p class="note">{t("You moved this here from {folder}.", { folder: act.label(photo.corrected_from) })}</p>
+    {/if}
+    {#if photo.blurry && mode !== "blurry"}<p class="note warn">{t("The photo itself is out of focus or shaky.")}</p>{/if}
 
     {#if mode !== "locked" && mode !== "trash"}
       {#if photo.ai}
         {#each [aiSays(photo.ai)] as says}<p class="note"><b>{says.title}.</b> {says.more}</p>{/each}
-      {:else}
-        <button class="btn link small ask" disabled={asking !== null} onclick={askAi}>{asking === photo.id ? "Looking, a few seconds…" : "Was this made with AI?"}</button>
+      {:else if !shell.on || shell.state?.ai_ready}
+        <button class="btn link small ask" disabled={asking !== null} onclick={askAi}>{asking === photo.id ? t("Looking, a few seconds…") : t("Was this made with AI?")}</button>
       {/if}
     {/if}
 
     {#if files}
       <div class="choose">
-        <h3>{unsure ? "Where does this one go?" : photo.reviewed ? "Checked. In this folder:" : "Is this the right folder?"}</h3>
+        <h3>{unsure ? t("Where does this one go?") : photo.reviewed ? t("Checked. In this folder:") : t("Is this the right folder?")}</h3>
         <ul>
           {#each shown as c, i (c.category)}
             {const here = $derived(c.category === photo.category)}
             <li>
               <button class={["choice", { here, top: i < TOP }]} style:--c={colorOf(c.category)} disabled={busy} data-to={c.category}
                       onclick={() => fileTo(here ? null : c.category)}
-                      aria-label="{here ? 'Keep in' : 'Move to'} {act.label(c.category)}{c.score === null ? '' : `, ${pct(c.score)} sure`}">
+                      aria-label={t(here ? mark("Keep in {folder}") : mark("Move to {folder}"), { folder: act.label(c.category) }) + (c.score === null ? "" : `, ${t("{n} sure", { n: pct(c.score) })}`)}>
                 <span class="key">{i + 1}</span>
                 <span class="name">{#if i < TOP && subOf(c.category)}<small>{mainOf(c.category)}</small>{subOf(c.category)}{:else}{act.label(c.category)}{/if}</span>
-                <span class="sure">{c.score === null ? (here ? "" : "recent") : pct(c.score)}</span>
+                <span class="sure">{c.score === null ? (here ? "" : t("recent")) : pct(c.score)}</span>
                 <span class="level" style:width={pct(c.score ?? 0)}></span>
               </button>
             </li>
@@ -304,56 +344,56 @@
         </ul>
         <div class="rest">
           {#if choices.length > few}
-            <button class="btn quiet" aria-expanded={more} onclick={() => (more = !more)}>{more ? "Fewer folders" : `${choices.length - few} more`}</button>
+            <button class="btn quiet" aria-expanded={more} onclick={() => (more = !more)}>{more ? t("Fewer folders") : t("{n} more", { n: choices.length - few })}</button>
           {/if}
-          <button class="btn quiet" onclick={other} disabled={busy}><Icon name="folder" size={18} /> Another folder… <kbd>M</kbd></button>
+          <button class="btn quiet" onclick={other} disabled={busy}><Icon name="folder" size={18} /> {t("Another folder…")} <kbd>M</kbd></button>
         </div>
       </div>
       {#if !unsure}
         <div class="also">
           {#if photo.also?.length}
-            <span>Also shown in</span>
+            <span>{t("Also shown in")}</span>
             {#each photo.also as c (c)}
               <button class="chip" style:--c={colorOf(c)} disabled={busy} onclick={() => alsoIn(c, false)}
-                      aria-label="Stop showing in {act.label(c)}" title="Stop showing in {act.label(c)}"><i></i>{act.label(c)}<Icon name="close" size={14} /></button>
+                      aria-label={t("Stop showing in {folder}", { folder: act.label(c) })} title={t("Stop showing in {folder}", { folder: act.label(c) })}><i></i>{act.label(c)}<Icon name="close" size={14} /></button>
             {/each}
           {/if}
-          <button class="btn link small" onclick={addAlso} disabled={busy}>{photo.also?.length ? "Add another" : "Also show it in another folder"}</button>
+          <button class="btn link small" onclick={addAlso} disabled={busy}>{photo.also?.length ? t("Add another") : t("Also show it in another folder")}</button>
         </div>
       {/if}
       <div class="actions">
         {#if !unsure}
           <button class="btn filed main" data-main style:--c={colorOf(photo.category)} onclick={() => fileTo(null)} disabled={busy}>
-            <Icon name="check" size={18} /> {photo.reviewed ? "Keep in" : "Yes, keep in"} {act.label(photo.category).split(" › ").at(-1)} <kbd>Enter</kbd>
+            <Icon name="check" size={18} /> {t(photo.reviewed ? mark("Keep in {folder}") : mark("Yes, keep in {folder}"), { folder: act.label(photo.category).split(" › ").at(-1)! })} <kbd>Enter</kbd>
           </button>
         {/if}
-        <button class="btn danger" onclick={toTrash} disabled={busy}>Trash <kbd>X</kbd></button>
+        <button class="btn danger" onclick={toTrash} disabled={busy}>{t("Trash")} <kbd>X</kbd></button>
         {#if app.summary?.locked.set_up}
-          <button class="btn" onclick={() => run(act.lock)} disabled={busy}><Icon name="lock" size={18} /> Lock</button>
+          <button class="btn" onclick={() => run(act.lock)} disabled={busy}><Icon name="lock" size={18} /> {t("Lock")}</button>
         {/if}
-        {#if photo.has_text}<button class="btn" onclick={() => (app.textPhoto = photo)}>Text <kbd>T</kbd></button>{/if}
-        {#if mode === "person"}<button class="btn" onclick={() => run(act.notThisPerson)} disabled={busy}>Not this person</button>{/if}
+        {#if photo.has_text}<button class="btn" onclick={() => (app.textPhoto = photo)}>{t("Text")} <kbd>T</kbd></button>{/if}
+        {#if mode === "person"}<button class="btn" onclick={() => run(act.notThisPerson)} disabled={busy}>{t("Not this person")}</button>{/if}
       </div>
     {:else if mode === "blurry"}
       <div class="actions">
-        <button class="btn primary main" data-main onclick={() => run(act.keepSharp)} disabled={busy}>Keep it <kbd>Enter</kbd></button>
-        <button class="btn danger" onclick={toTrash} disabled={busy}>Trash <kbd>X</kbd></button>
+        <button class="btn primary main" data-main onclick={() => run(act.keepSharp)} disabled={busy}>{t("Keep it")} <kbd>Enter</kbd></button>
+        <button class="btn danger" onclick={toTrash} disabled={busy}>{t("Trash")} <kbd>X</kbd></button>
       </div>
     {:else if mode === "trash"}
       <div class="actions">
-        <button class="btn primary main" data-main onclick={() => run(act.restore)} disabled={busy}>Restore <kbd>Enter</kbd></button>
+        <button class="btn primary main" data-main onclick={() => run(act.restore)} disabled={busy}>{t("Restore")} <kbd>Enter</kbd></button>
       </div>
-      <p class="muted small">Goes back to <Tab folder={photo.category} size={14} /> {act.label(photo.category)}.</p>
+      <p class="muted small"><Tab folder={photo.category} size={14} /> {t("Goes back to {folder}.", { folder: act.label(photo.category) })}</p>
     {:else if mode === "locked"}
       <div class="actions">
-        {#if photo.has_text}<button class="btn" onclick={() => (app.textPhoto = photo)}>Text <kbd>T</kbd></button>{/if}
-        <button class="btn" data-main onclick={() => run(act.moveOutOfLocked)} disabled={busy}>Move out of the locked folder</button>
+        {#if photo.has_text}<button class="btn" onclick={() => (app.textPhoto = photo)}>{t("Text")} <kbd>T</kbd></button>{/if}
+        <button class="btn" data-main onclick={() => run(act.moveOutOfLocked)} disabled={busy}>{t("Move out of the locked folder")}</button>
       </div>
     {/if}
-    <button class="btn link small keys" onclick={() => (app.keysOpen = true)}>Keyboard shortcuts</button>
+    <button class="btn link small keys" onclick={() => (app.keysOpen = true)}>{t("Keyboard shortcuts")}</button>
   </aside>
 
-  <div class="strip" bind:this={strip} aria-label="Photos nearby">
+  <div class="strip" bind:this={strip} aria-label={t("Photos nearby")} inert={cropping}>
     {#each near as p, i (p.id)}
       <button aria-current={from + i === index ? "true" : undefined} aria-label={p.name} onclick={() => (index = from + i)}>
         {#if !p.missing}<img src={thumb(p.id, 110)} alt="" />{/if}
@@ -373,6 +413,8 @@
   .bar .btn:hover { background: var(--press); }
   .where { flex: 1; margin: 0; color: var(--dim); white-space: nowrap; }
   .zoom { display: flex; }
+  .loved { color: #c2385a !important; }
+  .bar .btn[aria-pressed="true"]:not(.loved) { background: var(--ink); color: var(--sheet); }
   .amount { width: 64px; padding: 0; font-variant-numeric: tabular-nums; }
 
   .stage { grid-area: stage; position: relative; min-height: 0; }
@@ -436,6 +478,7 @@
     .viewer { grid-template: "bar" auto "stage" minmax(0, 1fr) "panel" minmax(0, auto) / 1fr; }
     .strip { display: none; }
     .panel { max-height: 48vh; padding: var(--s4); gap: var(--s3); }
+    .cropping .panel { display: none; }
     .bar { gap: var(--s2); padding: var(--s2); }
   }
 </style>

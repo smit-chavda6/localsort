@@ -1,12 +1,13 @@
 <script lang="ts">
   import Icon from "./Icon.svelte";
+  import { t } from "../lib/i18n.svelte";
   import { chooseFolder } from "../lib/folderpick";
 
   let { folders = $bindable(), start }: { folders: string[]; start?: string } = $props();
 
   async function add() {
-    const path = await chooseFolder("Add a photo folder",
-      "Type the full path of a folder with photos, for example C:\\Users\\you\\Pictures or /home/you/Pictures.",
+    const path = await chooseFolder(t("Add a photo folder"),
+      t("Type the full path of a folder with photos, for example C:\\Users\\you\\Pictures or /home/you/Pictures."),
       start);
     if (path && !folders.includes(path)) folders = [...folders, path];
   }
@@ -18,13 +19,13 @@
       <li>
         <Icon name="folder" size={18} />
         <span class="path" title={f}>{f}</span>
-        <button type="button" class="btn icon" aria-label="Remove {f}" title="Remove" onclick={() => (folders = folders.filter((x) => x !== f))}>
+        <button type="button" class="btn icon" aria-label={t("Remove {name}", { name: f })} title={t("Remove")} onclick={() => (folders = folders.filter((x) => x !== f))}>
           <Icon name="close" size={16} /></button>
       </li>
     {/each}
   </ul>
 {/if}
-<button type="button" class="btn quiet" onclick={add}><Icon name="plus" size={18} /> Add a folder…</button>
+<button type="button" class="btn quiet" onclick={add}><Icon name="plus" size={18} /> {t("Add a folder…")}</button>
 
 <style>
   ul { list-style: none; margin: 0 0 var(--s2); padding: 0; }

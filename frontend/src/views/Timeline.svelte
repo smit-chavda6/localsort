@@ -4,6 +4,7 @@
   import Icon from "../components/Icon.svelte";
   import { plural, thumb } from "../lib/api";
   import { colorOf } from "../lib/colors";
+  import { t } from "../lib/i18n.svelte";
   import { covers, loadMoments, monthName, monthShort, placeName, placesIn, type Moment } from "../lib/moments";
   import { app } from "../lib/state.svelte";
 
@@ -70,8 +71,8 @@
   const jump = (y: string) => document.getElementById(`y${y}`)?.scrollIntoView({ block: "start" });
 </script>
 
-<Head title="Timeline" lede={waiting ? `Reading dates from ${plural(waiting, "photo")}…`
-  : guessed ? `${plural(guessed, "photo")} ${guessed === 1 ? "doesn't" : "don't"} store a date, so the date of the file is used.` : ""} />
+<Head title={t("Timeline")} lede={waiting ? t("Reading dates from {photos}…", { photos: plural(waiting, "photo") })
+  : guessed ? t("{photos} without a date inside, so the date of the file is used.", { photos: plural(guessed, "photo") }) : ""} />
 
 {#if years.length}
   <div class="wrap">
@@ -98,15 +99,15 @@
         </section>
       {/each}
       {#if undated.length}
-        <p>{plural(undated.length, "photo")} without any date. <button class="btn link" onclick={() => app.go({ kind: "some", title: "No date", lede: "", ids: undated.map((p) => p.id), from: "timeline" })}>Show</button></p>
+        <p>{t("{photos} without any date.", { photos: plural(undated.length, "photo") })} <button class="btn link" onclick={() => app.go({ kind: "some", title: t("No date"), lede: "", ids: undated.map((p) => p.id), from: "timeline" })}>{t("Show")}</button></p>
       {/if}
     </div>
     {#if years.length > 1}
-      <nav aria-label="Years">{#each years as y (y.year)}<button onclick={() => jump(y.year)}>{y.year}</button>{/each}</nav>
+      <nav aria-label={t("Years")}>{#each years as y (y.year)}<button onclick={() => jump(y.year)}>{y.year}</button>{/each}</nav>
     {/if}
   </div>
 {:else if !loading}
-  <div class="empty"><p>No photos yet. Choose “Add photos” to sort some.</p></div>
+  <div class="empty"><p>{t("No photos yet. Choose “Add photos” to sort some.")}</p></div>
 {/if}
 
 <style>

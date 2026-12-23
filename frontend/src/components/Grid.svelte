@@ -1,19 +1,22 @@
 <script lang="ts">
   import Icon from "./Icon.svelte";
   import { thumb } from "../lib/api";
+  import { t } from "../lib/i18n.svelte";
   import { colorOf } from "../lib/colors";
   import type { Photo } from "../lib/types";
 
   // Photos at their true shape, in even rows. Click to open, tick to select,
   // drag onto a folder in the sidebar to move.
   let {
-    photos, height = 220, picked = $bindable([]), selectable = true, colours = false, caption, onopen, start = 0,
+    photos, height = 220, picked = $bindable([]), selectable = true, colours = false, caption, onopen, start = 0, onheart,
   }: {
     photos: Photo[]; height?: number; picked?: number[]; selectable?: boolean;
     /** Show each photo's folder colour (mixed lists). */
     colours?: boolean; caption?: (p: Photo) => string; onopen: (i: number) => void;
     /** Position of the first of these photos in the whole list. */
     start?: number;
+    /** Show hearts; called when one is pressed. */
+    onheart?: (p: Photo) => void;
   } = $props();
 
   let grid: HTMLDivElement;
@@ -77,10 +80,10 @@
 <div class={["grid", { picking: picked.length }]} bind:this={grid} role="list" style:--h="{height}px">
   {#each photos as p, i (p.id)}
     <div class={["tile", { on: chosen.has(p.id) }]} role="listitem" style:--r={shape(p)} style:--c={colorOf(p.category ?? "")}>
-      <button class="open" aria-label="{p.name}{p.reviewed ? ', checked' : ''}" title={p.name}
+      <button class="open" aria-label={p.reviewed ? t("{name}, checked", { name: p.name }) : p.name} title={p.name}
               draggable={selectable} ondragstart={(e) => dragstart(e, p)} onclick={(e) => click(e, i)}>
         {#if p.missing || broken[p.id]}
-          <span class="gone">{p.missing ? "File missing" : "Can't open this file"}<br />{p.name}</span>
+          <span class="gone">{p.missing ? t("File missing") : t("Can't open this file")}<br />{p.name}</span>
         {:else}
           <img src={thumb(p.id, side(p))} alt="" loading="lazy" decoding="async" draggable="false"
                onerror={() => (broken[p.id] = true)} />
@@ -88,8 +91,13 @@
         {#if caption}<span class="cap">{caption(p)}</span>{/if}
       </button>
       {#if colours}<span class="tab"></span>{/if}
+      {#if onheart}
+        <button class={["heart", { loved: p.favourite }]} aria-pressed={Boolean(p.favourite)} tabindex="-1"
+                aria-label={t("Favourite: {name}", { name: p.name })} title={p.favourite ? t("Take out of Favourites") : t("Add to Favourites")}
+                onclick={() => onheart(p)}><Icon name="heart" size={18} solid={Boolean(p.favourite)} /></button>
+      {/if}
       {#if selectable}
-        <button class="tick" aria-pressed={chosen.has(p.id)} aria-label="Select {p.name}" tabindex="-1"
+        <button class="tick" aria-pressed={chosen.has(p.id)} aria-label={t("Select {name}", { name: p.name })} tabindex="-1"
                 onclick={(e) => toggle(i, e.shiftKey)}><Icon name="check" size={16} /></button>
       {/if}
     </div>
@@ -115,6 +123,12 @@
   .tick :global(svg) { opacity: 0; stroke-width: 3; }
   .tile:hover .tick, .tick:focus-visible, .picking .tick { opacity: 1; }
   .tick:hover :global(svg) { opacity: 0.7; }
+  .heart { position: absolute; right: 6px; bottom: 6px; display: grid; place-items: center; width: 30px; height: 30px; padding: 0; border: 0;
+           border-radius: 50%; background: rgba(12, 14, 16, 0.45); color: #fff; opacity: 0; }
+  .tile:hover .heart, .heart:focus-visible, .loved { opacity: 1; }
+  .heart:hover { background: rgba(12, 14, 16, 0.8); }
+  .loved { background: #fff; color: #c2385a; }
+  .loved:hover { background: #ffe3ea; }
   .on .open { outline: 4px solid var(--ink); outline-offset: -1px; }
   .on img { opacity: 0.8; }
   .on .tick { background: var(--ink); color: var(--sheet); border-color: var(--sheet); }

@@ -38,9 +38,9 @@ _shared: "Detector | None" = None
 
 
 def ai_model_path() -> Path:
-    from .model import model_home
+    from .model import part_home
 
-    return model_home() / "ai-check" / AI_MODEL_FILE
+    return part_home("ai-check", AI_MODEL_FILE) / AI_MODEL_FILE
 
 
 def model_installed() -> bool:

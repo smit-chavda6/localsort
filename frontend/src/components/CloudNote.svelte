@@ -1,4 +1,5 @@
 <script lang="ts">
+  import Rich from "./Rich.svelte";
   import { api } from "../lib/api";
   // Warns when a sync program would upload the folder LocalSort files photos into.
   let { path }: { path: string } = $props();
@@ -13,8 +14,8 @@
 </script>
 
 {#if cloud}
-  <p role="alert"><b>{cloud} uploads this folder.</b> LocalSort itself never goes online, but {cloud} would copy your sorted
-    photos to its servers. Choose a folder outside {cloud} to keep them only on this computer.</p>
+  <p role="alert"><Rich params={{ cloud }}
+    text="**{cloud} uploads this folder.** LocalSort itself uploads nothing, but {cloud} would copy your sorted photos to its servers. Choose a folder outside {cloud} to keep them only on this computer." /></p>
 {/if}
 
 <style>

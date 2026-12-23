@@ -45,9 +45,9 @@ MERGE_GROUPS = 0.45  # two groups whose averages are this close are one person
 
 
 def face_model_dir() -> Path:
-    from .model import model_home
+    from .model import part_home
 
-    return model_home() / "faces"
+    return part_home("faces", "face_recognition_sface_2021dec.onnx")
 
 
 def models_installed(model_dir: Path | None = None) -> bool:
@@ -342,13 +342,17 @@ def not_this_person(index, face_id: int) -> None:
 
 
 # --- reading ---------------------------------------------------------------------
+# A face that was cropped away is remembered (the original is kept), but not shown.
+IN_PHOTO = "f.x + f.w / 2 BETWEEN 0 AND 1 AND f.y + f.h / 2 BETWEEN 0 AND 1"
+
+
 def list_people(index) -> list[dict]:
     ensure_tables(index.db)
     out = []
     for pid, name in index.db.execute("SELECT id, name FROM people").fetchall():
         rows = index.db.execute(
             "SELECT f.id, f.image_id, f.score * f.w * f.h FROM faces f JOIN images i"
-            " ON i.id = f.image_id WHERE f.person_id=? AND i.action IN ('copied','moved')",
+            f" ON i.id = f.image_id WHERE f.person_id=? AND i.action IN ('copied','moved') AND {IN_PHOTO}",
             (pid,)).fetchall()
         if not rows:
             continue
@@ -363,7 +367,7 @@ def person_photos(index, person_id: int) -> list[tuple[int, int]]:
     """(image_id, face_id) for each photo of this person."""
     return index.db.execute(
         "SELECT f.image_id, MIN(f.id) FROM faces f JOIN images i ON i.id = f.image_id"
-        " WHERE f.person_id=? AND i.action IN ('copied','moved') GROUP BY f.image_id"
+        f" WHERE f.person_id=? AND i.action IN ('copied','moved') AND {IN_PHOTO} GROUP BY f.image_id"
         " ORDER BY i.taken DESC, f.image_id DESC", (person_id,)).fetchall()
 
 
@@ -383,7 +387,7 @@ def names_by_image(db) -> dict[int, list[str]]:
     try:
         rows = db.execute(
             "SELECT f.image_id, p.name FROM faces f JOIN people p ON p.id = f.person_id"
-            " WHERE p.name IS NOT NULL").fetchall()
+            f" WHERE p.name IS NOT NULL AND {IN_PHOTO}").fetchall()
     except Exception:
         return {}
     out: dict[int, list[str]] = {}
@@ -396,7 +400,7 @@ def face_box(db, face_id: int):
     """(image_id, x, y, w, h) of a face in a photo that's in the library."""
     return db.execute(
         "SELECT f.image_id, f.x, f.y, f.w, f.h FROM faces f JOIN images i ON i.id=f.image_id"
-        " WHERE f.id=? AND i.action IN ('copied','moved')", (face_id,)).fetchone()
+        f" WHERE f.id=? AND i.action IN ('copied','moved') AND {IN_PHOTO}", (face_id,)).fetchone()
 
 
 def scan(index, engine: FaceEngine, progress=None, should_stop=lambda: False) -> dict:

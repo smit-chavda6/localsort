@@ -7,6 +7,7 @@
   import { api, plural, thumb } from "../lib/api";
   import { colorOf } from "../lib/colors";
   import { subOf } from "../lib/folders";
+  import { t } from "../lib/i18n.svelte";
   import { rowHeight } from "../lib/rows";
   import { app } from "../lib/state.svelte";
   import type { Photo, QuickGroup, QuickGroups } from "../lib/types";
@@ -70,7 +71,7 @@
   }
   async function other() {
     if (!group || busy || !ready || !chosen.length) return;
-    const name = await app.pickFolder(chosen.length === 1 ? "Move this photo to" : `Move ${chosen.length} photos to`, unsure ? null : group.category);
+    const name = await app.pickFolder(chosen.length === 1 ? t("Move this photo to") : t("Move {photos} to", { photos: plural(chosen.length, "photo") }), unsure ? null : group.category);
     if (name) await decide(name);
   }
   function toggle(id: number) {
@@ -124,18 +125,18 @@
 {#if group}
   <!-- svelte-ignore a11y_no_static_element_interactions, a11y_click_events_have_key_events -->
   <div inert={looking.length > 0} onclick={letGo} style:--c={colorOf(group.category)}>
-    <Head title={unsure ? "Where do these go?" : `Do these belong in ${label(group.category)}?`} folder={group.category}
-          lede={unsure ? "LocalSort wasn't sure, but they look alike. Click a photo to leave it out."
-                       : "They look alike and went to the same folder. Click any that don't belong, to leave them out."}>
+    <Head title={unsure ? t("Where do these go?") : t("Do these belong in {folder}?", { folder: label(group.category) })} folder={group.category}
+          lede={unsure ? t("LocalSort wasn't sure, but they look alike. Click a photo to leave it out.")
+                       : t("They look alike and went to the same folder. Click any that don't belong, to leave them out.")}>
       {#snippet actions()}
-        <p class="left" aria-live="polite">{checked ? `${checked} checked, ` : ""}{plural(groups.length + more, "group")} left</p>
+        <p class="left" aria-live="polite">{checked ? `${t("{n} checked", { n: checked })}, ` : ""}{t("{groups} left", { groups: plural(groups.length + more, "group") })}</p>
       {/snippet}
     </Head>
 
     <div class="answer">
       {#if !unsure}
         <button class="btn filed yes" disabled={busy || !ready || !chosen.length} onclick={() => decide(null)}>
-          <Icon name="check" /> {!chosen.length ? "All left out" : out.length ? `Yes, keep ${chosen.length} in ${place}` : `Yes, all ${chosen.length} in ${place}`} <kbd>Enter</kbd>
+          <Icon name="check" /> {!chosen.length ? t("All left out") : out.length ? t("Yes, keep {n} in {folder}", { n: chosen.length, folder: place }) : t("Yes, all {n} in {folder}", { n: chosen.length, folder: place })} <kbd>Enter</kbd>
         </button>
       {/if}
       {#each choices as c, i (c.category)}
@@ -145,8 +146,8 @@
           </button>
         {/if}
       {/each}
-      <button class="btn quiet" disabled={busy || !ready || !chosen.length} onclick={other}><Icon name="folder" size={18} /> Another folder… <kbd>M</kbd></button>
-      <button class="btn quiet" disabled={busy} onclick={next}>Skip <kbd>S</kbd></button>
+      <button class="btn quiet" disabled={busy || !ready || !chosen.length} onclick={other}><Icon name="folder" size={18} /> {t("Another folder…")} <kbd>M</kbd></button>
+      <button class="btn quiet" disabled={busy} onclick={next}>{t("Skip")} <kbd>S</kbd></button>
     </div>
 
     <div class="photos" bind:this={area} bind:clientWidth={width} style:--h="{height}px">
@@ -155,32 +156,32 @@
         {const doubt = $derived(group.doubtful.includes(p.id))}
         <div class={["photo", { out: isOut, doubt }]} style:--r={shape(p)}>
           <button class="shot" aria-pressed={!isOut} title={p.name}
-                  aria-label="{p.name}{doubt ? ', look twice' : ''}: {isOut ? 'left out' : 'included'}" onclick={() => toggle(p.id)}>
-            {#if p.missing}<span class="gone">File missing<br />{p.name}</span>
+                  aria-label="{p.name}{doubt ? `, ${t('look twice')}` : ''}: {isOut ? t('left out') : t('included')}" onclick={() => toggle(p.id)}>
+            {#if p.missing}<span class="gone">{t("File missing")}<br />{p.name}</span>
             {:else}<img src={src(p)} alt="" draggable="false" onload={() => (shown[p.id] = true)} onerror={() => (shown[p.id] = true)} />{/if}
           </button>
-          {#if isOut}<span class="note">Left out</span>
-          {:else if doubt}<span class="note" title="Photos like this one are mostly in other folders">Look twice</span>{/if}
-          <button class="zoom" aria-label="Open {p.name}" title="Open" onclick={() => { looking = [...group.images]; idx = i; }}><Icon name="full" size={18} /></button>
+          {#if isOut}<span class="note">{t("Left out")}</span>
+          {:else if doubt}<span class="note" title={t("Photos like this one are mostly in other folders")}>{t("Look twice")}</span>{/if}
+          <button class="zoom" aria-label={t("Open {name}", { name: p.name })} title={t("Open")} onclick={() => { looking = [...group.images]; idx = i; }}><Icon name="full" size={18} /></button>
         </div>
       {/each}
     </div>
     <div class="ahead" aria-hidden="true">{#each upcoming as p (p.id)}<img src={src(p)} alt="" />{/each}</div>
   </div>
 {:else if !loading}
-  <Head title={checked ? "Quick check is done" : "No look-alikes to check"} />
+  <Head title={checked ? t("Quick check is done") : t("No look-alikes to check")} />
   <div class="empty">
-    <p>{checked ? `You checked ${plural(checked, "photo")}. ` : ""}{app.summary?.unreviewed
-      ? `${plural(app.summary.unreviewed, "photo")} left that ${app.summary.unreviewed === 1 ? "needs" : "need"} a look of ${app.summary.unreviewed === 1 ? "its" : "their"} own.`
-      : "Everything in your library is checked."}</p>
+    <p>{checked ? t("You checked {photos}.", { photos: plural(checked, "photo") }) + " " : ""}{app.summary?.unreviewed
+      ? t("{photos} left to look at one by one.", { photos: plural(app.summary.unreviewed, "photo") })
+      : t("Everything in your library is checked.")}</p>
     {#if app.summary?.unreviewed}
-      <button class="btn primary" onclick={() => app.go({ kind: "todo" })}>Check {app.summary.unreviewed === 1 ? "it" : "them"} one by one</button>
-    {:else}<button class="btn primary" onclick={() => app.go({ kind: "home" })}>Go to your library</button>{/if}
+      <button class="btn primary" onclick={() => app.go({ kind: "todo" })}>{t("Check them one by one")}</button>
+    {:else}<button class="btn primary" onclick={() => app.go({ kind: "home" })}>{t("Go to your library")}</button>{/if}
   </div>
 {/if}
 
 {#if looking.length}
-  <Viewer bind:photos={looking} bind:index={idx} mode="look" title="Quick check" onclose={() => (looking = [])} />
+  <Viewer bind:photos={looking} bind:index={idx} mode="look" title={t("Quick check")} onclose={() => (looking = [])} />
 {/if}
 
 <style>

@@ -27,7 +27,7 @@ without these parts only needs the MIT licence.
 | Pillow | MIT-CMU |
 | RapidOCR and its text models, OpenCV, tokenizers | Apache-2.0 |
 | cryptography | Apache-2.0 or BSD |
-| Familjen Grotesk (font) | SIL Open Font License |
+| Familjen Grotesk, Mukta and Mukta Vaani (fonts) | SIL Open Font License |
 | Python | PSF |
 
 ## AI models
@@ -35,8 +35,10 @@ without these parts only needs the MIT licence.
 | Model | Used for | Licence |
 |---|---|---|
 | SigLIP, by Google | sorting and search | Apache-2.0 |
-| YuNet and SFace, from OpenCV Zoo | faces | MIT and Apache-2.0 |
-| Smaug-AI-Image-Detector, by Abacus.AI ([smaller build](https://huggingface.co/21amd21/smaug-ai-image-detector-web)) | "Made with AI?" | Apache-2.0 |
+| YuNet, by Shiqi Yu, from OpenCV Zoo | finding faces, best shot | MIT |
+| OCEC, by Katsuya Hyodo | open or closed eyes, for the best shot | MIT |
+| SFace, from OpenCV Zoo | grouping faces; downloaded when you ask for it | Apache-2.0 |
+| Smaug-AI-Image-Detector, by Abacus.AI ([smaller build](https://huggingface.co/21amd21/smaug-ai-image-detector-web)) | "Made with AI?"; downloaded when you ask for it | Apache-2.0 |
 
 ## Data
 

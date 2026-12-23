@@ -1,3 +1,5 @@
+import { language, say, t } from "./i18n.svelte";
+
 // Talks only to the LocalSort process on this computer (same origin, enforced by
 // the page's Content-Security-Policy). Changes carry a header that other
 // websites' scripts can't send.
@@ -15,7 +17,7 @@ export async function api<T>(path: string, body?: unknown): Promise<T> {
       };
   const res = await fetch(path, init);
   const data = await res.json().catch(() => ({}));
-  if (!res.ok) throw new ApiError((data as { error?: string }).error || `Request failed (${res.status})`, res.status);
+  if (!res.ok) throw new ApiError(say((data as { error?: string }).error || "") || t("Request failed ({code})", { code: res.status }), res.status);
   return data as T;
 }
 
@@ -32,18 +34,12 @@ export function pct(x: number): string {
   return `${Math.round(x * 100)}%`;
 }
 
-export function plural(n: number, one: string, many = `${one}s`): string {
-  return `${n} ${n === 1 ? one : many}`;
-}
-
-/** Thumbnail address, big enough for `side` CSS pixels on this screen. */
-export function thumb(id: number, side: number): string {
-  return `thumb/${id}?s=${Math.ceil(side * Math.min(3, window.devicePixelRatio || 1))}`;
-}
+export { plural } from "./i18n.svelte";
+export { thumb } from "./stamps.svelte";
 
 export function takenDate(iso: string | null): string {
   if (!iso) return "";
   const d = new Date(iso);
   return Number.isNaN(d.getTime()) ? "" :
-    d.toLocaleDateString(undefined, { year: "numeric", month: "long", day: "numeric" });
+    d.toLocaleDateString(language.locale, { year: "numeric", month: "long", day: "numeric" });
 }
