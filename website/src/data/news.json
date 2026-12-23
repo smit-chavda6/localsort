@@ -1,0 +1,37 @@
+[
+  { "version": "0.20.0", "date": "2026-12-23", "title": "Your own folders, and safer sharing", "items": [
+    ["Learn from old folders", "Show LocalSort folders you sorted years ago, and it files new photos that look like them your way."],
+    ["Search in Hindi and Gujarati", "Type लाल गाड़ी or દરિયો and it shows what it looked for."],
+    ["Dates and places", "Correct the date, a wrong camera clock or the place of many photos at once."],
+    ["Hide details", "Cover a face, an address or a number before you share a photo. The original is kept."],
+    ["Slideshow", "Watch a trip or your favourites on the full screen."],
+    ["Photo book", "Save a trip as a PDF, ready to print."],
+    ["Update button", "Settings can check for a new version, only when you press it."]
+  ], "shot": { "src": "/shots/hide", "alt": "A made-up parcel label with the address and phone number covered by a black box" } },
+  { "version": "0.19.0", "date": "2026-12-23", "title": "Trips and best shots", "items": [
+    ["Trips and events", "Photos taken away from home are grouped by date and place."],
+    ["Best shot", "Of ten photos of one moment, it suggests the sharpest one with open eyes."],
+    ["Favourites and On this day", "Mark photos with a heart, and see what you photographed on this day in past years."],
+    ["Turn and crop", "The original is always kept."],
+    ["Hindi and Gujarati", "The whole app, not only English."],
+    ["Search filters", "Narrow a search by person, place, year or folder."]
+  ], "shot": { "src": "/shots/trips", "alt": "Trips and events, each with four photos, a place and dates" } },
+  { "version": "0.18.1", "date": "2026-12-23", "title": "A steadier screen", "items": [["Fixed", "The screen could keep shaking at some window sizes."]] },
+  { "version": "0.18.0", "date": "2026-12-23", "title": "It learns your folders", "items": [
+    ["Three best folders", "The likeliest folders are one click away for every photo."],
+    ["Learning", "It learns from the photos you check, and you can turn that off."],
+    ["Two folders", "Show one photo in a second folder without a second copy."]
+  ] },
+  { "version": "0.17.0", "date": "2026-12-23", "title": "Made with AI?", "items": [
+    ["AI-picture check", "Says whether a picture is likely AI-made. It's a guess, not proof."],
+    ["MIT licence", "Anyone may use, change and share LocalSort's own code."]
+  ] },
+  { "version": "0.16.0", "date": "2026-12-23", "title": "Map and timeline", "items": [
+    ["Map", "See where photos were taken, without the internet."],
+    ["Timeline", "Go back through your photos month by month."],
+    ["Subfolders", "Finer folders such as Birds or Street art."]
+  ] },
+  { "version": "0.15.0", "date": "2026-12-22", "title": "Quick check", "items": [["Quick check", "Confirm a whole group of look-alike photos at once."]] },
+  { "version": "0.14.0", "date": "2026-12-22", "title": "A new design", "items": [["New design", "Every screen redrawn, and photos no longer look blurry."]] },
+  { "version": "0.13.0", "date": "2026-12-22", "title": "The first installers", "items": [["Windows and Linux", "LocalSort in its own window, with nothing to type."]] }
+]

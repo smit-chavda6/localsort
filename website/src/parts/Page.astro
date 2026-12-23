@@ -1,0 +1,25 @@
+---
+import "../site.css";
+import Bar from "./Bar.astro";
+const { title, about, path } = Astro.props;
+---
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>{title}</title>
+    <meta name="description" content={about} />
+    <meta name="theme-color" content="#e8ebed" />
+    <link rel="icon" href="/logo.svg" type="image/svg+xml" />
+    <link rel="canonical" href={new URL(path, Astro.site)} />
+    <meta property="og:title" content={title} />
+    <meta property="og:description" content={about} />
+    <meta property="og:image" content={new URL("/card.jpg", Astro.site)} />
+  </head>
+  <body>
+    <a class="skip" href="#main">Skip to the content</a>
+    <Bar />
+    <slot />
+  </body>
+</html>

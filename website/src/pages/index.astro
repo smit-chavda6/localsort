@@ -1,6 +1,7 @@
 ---
 import "../site.css";
 import { CONTACT_EMAIL } from "astro:env/server";
+import Bar from "../parts/Bar.astro";
 import pile from "../data/pile.json";
 import release from "../data/release.json";
 
@@ -13,6 +14,7 @@ const tour = [
   { id: "map", tab: "See where", text: "Photos that store a location appear on a map that works offline. It shows the nearest town, not the street.", alt: "A world map with groups of photos" },
   { id: "time", tab: "See when", text: "Go back through your photos year by year, with a few from each month.", alt: "A timeline with a group of photos for each month" },
   { id: "dups", tab: "Keep the best shot", text: "Took ten photos of one moment? LocalSort suggests the sharpest one where nobody's eyes are closed. It also finds copies and blurry photos. Nothing is removed until you say so, and you can take it back.", alt: "Four shots of the same moment, with the sharpest marked to keep" },
+  { id: "hide", tab: "Share it safely", text: "Cover a face, an address or an ID number before you send a photo. The copy you share has nothing left under the box, and the original stays with you.", alt: "A made-up parcel label with the address and phone number covered by a black box" },
 ];
 const about = "LocalSort sorts your photos into folders on your own computer. No account, no uploads. Free for Windows and Linux.";
 ---
@@ -45,10 +47,7 @@ const about = "LocalSort sorts your photos into folders on your own computer. No
       <p>Putting the photos in order</p>
     </div>
     <a class="skip" href="#main">Skip to the content</a>
-    <header class="bar wrap">
-      <a class="brand" href="/"><img src="/logo.svg" alt="" width="38" height="36" />LocalSort</a>
-      <nav aria-label="Page"><a href="#tour">Features</a><a href="#private">Privacy</a><a href="#accuracy">Accuracy</a><a href="#download">Download</a></nav>
-    </header>
+    <Bar />
 
     <main id="main">
       <section class="hero">
@@ -80,6 +79,11 @@ const about = "LocalSort sorts your photos into folders on your own computer. No
       <section class="folder blue" id="tour">
         <p class="tab" aria-hidden="true">Features</p>
         <div class="wrap">
+          <h2>Watch it sort a messy folder</h2>
+          <video class="film" controls playsinline preload="none" width="1920" height="1200" poster="/video/poster.webp" aria-describedby="film-text">
+            <source src="/video/localsort.mp4" type="video/mp4" />
+          </video>
+          <p id="film-text" class="film-text">33 seconds, no sound. 209 photos in one folder become 18 folders. Then a search for “a cat in a box” finds the cats, and a trip opens. The minute of sorting is sped up.</p>
           <h2>Then find any photo again</h2>
           <div class="tour">
             <div role="tablist" aria-label="Features" aria-orientation="vertical">
@@ -98,8 +102,11 @@ const about = "LocalSort sorts your photos into folders on your own computer. No
             <h3>It also does this</h3>
             <ul>
               <li><b>Favourites.</b> Press the heart on a photo and find it again in one place.</li>
+              <li><b>Your old folders.</b> Show it folders you sorted years ago, and it files new photos your way.</li>
+              <li><b>Photo book.</b> Turns a trip into a PDF you can print, or a slideshow on the full screen.</li>
+              <li><b>Wrong dates.</b> Correct the date or place of many photos at once.</li>
               <li><b>Turn and crop.</b> Simple fixes, and the original is always kept.</li>
-              <li><b>Hindi and Gujarati.</b> The whole app, not only English.</li>
+              <li><b>Hindi and Gujarati.</b> The whole app, and you can search in them too.</li>
               <li><b>Locked folder.</b> Encrypts IDs and private photos with a passphrase only you know.</li>
               <li><b>Faces.</b> Groups photos of the same person. It's off until you turn it on.</li>
               <li><b>Made with AI?</b> Checks whether a picture is likely AI-made. It's a guess, not proof.</li>
@@ -119,7 +126,7 @@ const about = "LocalSort sorts your photos into folders on your own computer. No
             <p class="lead">That's the easiest way to check our promise. Once it's installed, LocalSort sorts, searches and shows your photos without the internet.</p>
             <ul class="plain">
               <li>There's no account, no server and no tracking.</li>
-              <li>The AI that sorts your photos comes inside the installer. Two extras, face grouping and the AI-picture check, are downloaded only if you press their button. Nothing about you or your photos is sent.</li>
+              <li>The AI that sorts your photos comes inside the installer. Two extras, face grouping and the AI-picture check, are downloaded only if you press their button. Checking for a new version works the same way. Nothing about you or your photos is sent.</li>
               <li>LocalSort blocks its own internet access while it runs, so a bug can't leak a photo.</li>
               <li>Everything it learns about your photos stays in a file next to them.</li>
               <li>Anyone can read the <a href={release.repo}>source code</a> and check.</li>
@@ -153,6 +160,7 @@ const about = "LocalSort sorts your photos into folders on your own computer. No
         <p class="tab" aria-hidden="true">Download</p>
         <div class="wrap">
           <h2>Get LocalSort</h2>
+          <p class="lead">New here? The <a href="/help">help page</a> shows every step with pictures. See <a href="/new">what's new</a>.</p>
           <p class="lead">Free. This is version {release.version}, and it's an early one: keep a backup of your photos, as you always should.</p>
           <div class="systems">
             <div class="win">
@@ -161,7 +169,7 @@ const about = "LocalSort sorts your photos into folders on your own computer. No
               <p>{release.windows.mb} MB installer</p>
               <ol>
                 <li>Open the file you downloaded.</li>
-                <li>Windows may warn that it doesn't know the publisher, because the installer isn't signed yet. Choose <b>More info</b>, then <b>Run anyway</b>.</li>
+                <li>Windows may warn that it doesn't know the publisher, because the installer isn't signed yet. Choose <b>More info</b>, then <b>Run anyway</b>. <a href="/help#blue">See it in pictures</a>.</li>
                 <li>Pick your photo folders and start sorting.</li>
               </ol>
             </div>
@@ -208,7 +216,7 @@ const about = "LocalSort sorts your photos into folders on your own computer. No
           <p id="emailed" class="emailed" role="status"></p>
         </div>
         <div class="small">
-          <p>The photos on this page are from <a href="https://google.github.io/docci/">DOCCI</a> by Yasumasa Onoe and others, used under <a href="https://creativecommons.org/licenses/by/4.0/">CC BY 4.0</a>. They're cropped and made smaller. Dates and places in the screenshots are made up.</p>
+          <p>The photos on this page are from <a href="https://google.github.io/docci/">DOCCI</a> by Yasumasa Onoe and others, used under <a href="https://creativecommons.org/licenses/by/4.0/">CC BY 4.0</a>. They're cropped and made smaller. Dates, places and names in the screenshots and the video are made up.</p>
           <p>This website uses no cookies and no tracking. Downloads come from GitHub. <a href="/privacy">Privacy policy</a></p>
         </div>
       </div>

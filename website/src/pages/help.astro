@@ -1,0 +1,127 @@
+---
+import Page from "../parts/Page.astro";
+import release from "../data/release.json";
+const get = (file: string) => `${release.repo}/releases/latest/download/${file}`;
+---
+<Page title="Install and start LocalSort: help with pictures" about="Install LocalSort on Windows or Linux step by step, get past the “Windows protected your PC” message, and sort your first photos." path="/help">
+  <main class="wrap page help" id="main">
+    <h1>Install it and sort your first photos</h1>
+    <p class="lead">Installing takes a few clicks. If Windows stops you with a blue message, go to <a href="#blue">step 2</a>.</p>
+    <p class="jump"><a href="#windows">Windows</a><a href="#linux">Linux</a><a href="#first">First photos</a><a href="#stuck">Something's wrong</a></p>
+
+    <h2 id="windows">Windows 10 and 11</h2>
+    <ol class="steps">
+      <li>
+        <div>
+          <h3>Download the installer</h3>
+          <p>Get <a href={get(release.windows.file)}>LocalSort-Setup.exe</a> ({release.windows.mb} MB). Then open it from your Downloads folder.</p>
+          <p>Edge may say the file isn't commonly downloaded. Point at that message, choose the three dots, then <b>Keep</b>. It may ask once more: choose <b>Show more</b>, then <b>Keep anyway</b>.</p>
+        </div>
+        <figure>
+          <div class="os plainwin" aria-hidden="true">
+            <p class="cap">Downloads</p>
+            <div class="file"><i></i><span><b>LocalSort-Setup.exe</b> isn't commonly downloaded.</span><em class="ring">···</em></div>
+            <div class="menu"><span>Delete</span><span class="on">Keep</span><span>Report this file as safe</span></div>
+          </div>
+          <figcaption>Drawing of the Edge message</figcaption>
+        </figure>
+      </li>
+      <li id="blue">
+        <div>
+          <h3>“Windows protected your PC”</h3>
+          <p>Choose <b>More info</b>. A new button, <b>Run anyway</b>, appears. Choose that.</p>
+          <p>Windows shows this for any app from a maker it doesn't know yet. LocalSort's installer isn't signed, because a signing certificate costs money every year. The message doesn't mean a virus was found.</p>
+          <p>Only do this if you downloaded the file from this website or from LocalSort's GitHub page.</p>
+        </div>
+        <figure>
+          <div class="pair" aria-hidden="true">
+            <div class="os sky">
+              <b>Windows protected your PC</b>
+              <p>Microsoft Defender SmartScreen prevented an unrecognised app from starting.</p>
+              <p><u class="ring">More info</u></p>
+              <p class="end"><span>Don't run</span></p>
+            </div>
+            <div class="os sky">
+              <b>Windows protected your PC</b>
+              <p>App: LocalSort-Setup.exe<br />Publisher: Unknown publisher</p>
+              <p class="end"><span class="ring">Run anyway</span><span>Don't run</span></p>
+            </div>
+          </div>
+          <figcaption>Drawings of the two messages. The wording on your computer may differ a little.</figcaption>
+        </figure>
+      </li>
+      <li>
+        <div>
+          <h3>Go through the installer</h3>
+          <p>Choose <b>Next</b> twice, then <b>Install</b>. It installs for you only, so it doesn't ask for an administrator password. At the end, leave <b>Open LocalSort now</b> ticked and choose <b>Finish</b>.</p>
+        </div>
+        <figure>
+          <div class="os plainwin" aria-hidden="true">
+            <p class="cap">Setup - LocalSort {release.version}</p>
+            <p>Shortcuts:</p>
+            <p class="tick"><i></i>Put a LocalSort shortcut on the Desktop</p>
+            <p class="end"><span>Back</span><span class="ring">Next</span><span>Cancel</span></p>
+          </div>
+          <figcaption>Drawing of the second page</figcaption>
+        </figure>
+      </li>
+    </ol>
+
+    <h2 id="linux">Linux</h2>
+    <ol class="steps">
+      <li>
+        <div>
+          <h3>Download it and allow it to run</h3>
+          <p>Get the <a href={get(release.linux.file)}>AppImage</a> ({release.linux.mb} MB). Right-click it, choose <b>Properties</b>, and turn on <b>Executable as Program</b>. Some desktops call this “Allow executing file as program” and put it under Permissions.</p>
+          <p>Then double-click the file. There's nothing to install.</p>
+        </div>
+        <figure>
+          <div class="os plainwin" aria-hidden="true">
+            <p class="cap">Properties</p>
+            <p>{release.linux.file}</p>
+            <p class="switch">Executable as Program<i class="ring"></i></p>
+          </div>
+          <figcaption>Drawing of the file's properties</figcaption>
+        </figure>
+      </li>
+    </ol>
+
+    <h2 id="first">Your first photos</h2>
+    <ol class="steps">
+      <li>
+        <div>
+          <h3>Choose your photos</h3>
+          <p>Add the folder where your photos are now. LocalSort suggests a new folder for the sorted ones.</p>
+          <p><b>Copy</b> leaves your originals where they are, but needs the space twice. Start with a small folder and <b>Copy</b> if you want to try it first.</p>
+        </div>
+        <figure><img src="/help/setup.webp" width="1600" height="900" alt="The first screen: which photos, where the sorted photos go, and copy or move" /></figure>
+      </li>
+      <li>
+        <div>
+          <h3>Let it work</h3>
+          <p>About 200 photos take a minute on a 4-core computer. You can look around while it sorts, or press <b>Stop</b> and go on later. What's done stays done.</p>
+        </div>
+        <figure><img src="/help/sorting.webp" width="1600" height="900" alt="LocalSort while sorting: 26 of 209 photos done, with the first folders below" loading="lazy" /></figure>
+      </li>
+      <li>
+        <div>
+          <h3>Check what it did</h3>
+          <p>It makes mistakes. <b>Quick check</b> shows photos that look alike and went to the same folder. Click any that don't belong, then confirm the rest with one button. LocalSort learns from what you correct.</p>
+        </div>
+        <figure><img src="/help/quick.webp" width="1600" height="900" alt="Quick check: eight photos of street art, and the button Yes, all 8 in Street art" loading="lazy" /></figure>
+      </li>
+    </ol>
+
+    <h2 id="stuck">Something's wrong</h2>
+    <div class="faq">
+      <details><summary>There's no “Run anyway” button</summary><p>On a work or school computer, the person who manages it may have turned it off. Some Windows 11 computers have Smart App Control, which blocks apps it doesn't know and has no button to allow just one. LocalSort can't be installed there until it's signed or in the Microsoft Store.</p></details>
+      <details><summary>How do I know the download is the real one?</summary><p>Get it only from this website or <a href={`${release.repo}/releases`}>GitHub</a>. To be sure the file wasn't changed, compare its SHA-256 with the one for <a href={get(release.windows.file + ".sha256")}>Windows</a> or <a href={get(release.linux.file + ".sha256")}>Linux</a>.</p></details>
+      <details><summary>How do I update it?</summary><p>From version 0.20.0, open Settings and press <b>Check for a new version</b>. If there is one, download it and install it over the old one. Your library and settings stay. LocalSort never checks by itself.</p></details>
+      <details><summary>The shortcut still shows the old logo</summary><p>Windows keeps old icons for a while. Delete the shortcut, find LocalSort in the Start menu, choose <b>Open file location</b>, then right-click it and choose <b>Send to, Desktop</b>. Restarting the computer can help too.</p></details>
+      <details><summary>Where are my photos now?</summary><p>In the library folder you chose, in normal folders you can open in Explorer or Files. Settings shows where it is and has a button that opens it.</p></details>
+      <details><summary>I want it all back as it was</summary><p>If you chose Copy, your originals never moved: just delete the library folder. If you chose Move, the library is the only place your photos are, so don't delete it.</p></details>
+      <details><summary>How do I remove LocalSort?</summary><p>On Windows, use Settings, Apps. On Linux, delete the AppImage. Your sorted photos stay. Take photos out of the locked folder first, because they need LocalSort and your passphrase.</p></details>
+    </div>
+    <p class="when">Still stuck? <a href="/#contact">Get in touch</a>, or ask on <a href={`${release.repo}/issues`}>GitHub</a>.</p>
+  </main>
+</Page>

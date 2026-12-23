@@ -1,0 +1,25 @@
+---
+import Page from "../parts/Page.astro";
+import news from "../data/news.json";
+import release from "../data/release.json";
+const on = (d: string) => new Date(d + "T12:00:00Z").toLocaleDateString("en-GB", { day: "numeric", month: "long", year: "numeric", timeZone: "UTC" });
+const as = (v: string) => v.split(".").map(Number);
+const out = (v: string) => { const [a, b] = [as(v), as(release.version)]; return (a[0] - b[0] || a[1] - b[1] || a[2] - b[2]) <= 0; };
+---
+<Page title="What's new in LocalSort" about="What changed in each version of LocalSort, newest first." path="/new">
+  <main class="wrap page news" id="main">
+    <h1>What's new</h1>
+    <p class="lead">You have an older version? <a href="/#download">Download the newest</a> and install it over the old one. Your library and settings stay.</p>
+    {news.filter((n) => out(n.version)).map((n) => (
+      <section id={`v${n.version}`}>
+        <div class="when-where"><b>{n.version}</b><time datetime={n.date}>{on(n.date)}</time></div>
+        <div>
+          <h2>{n.title}</h2>
+          <dl>{n.items.map(([name, text]) => <div><dt>{name}</dt><dd>{text}</dd></div>)}</dl>
+          {n.shot && <img src={`${n.shot.src}-1280.webp`} width="1280" height="820" alt={n.shot.alt} loading="lazy" />}
+        </div>
+      </section>
+    ))}
+    <p class="when">Every change to the code is on <a href={`${release.repo}/commits/main`}>GitHub</a>.</p>
+  </main>
+</Page>

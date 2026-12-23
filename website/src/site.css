@@ -30,7 +30,7 @@ h3 { font-size: 1.5rem; line-height: 1.2; letter-spacing: -0.02em; }
 .brand { display: flex; align-items: center; gap: 10px; font-size: 1.5rem; font-weight: 700; letter-spacing: -0.03em; text-decoration: none; }
 .bar nav { display: flex; gap: clamp(16px, 2.4vw, 34px); }
 .bar nav a { padding-block: 10px; text-decoration: none; }
-.bar nav a:hover { text-decoration: underline; }
+.bar nav a:hover, .bar nav a[aria-current] { text-decoration: underline; }
 
 .btn { display: inline-block; padding: 14px 22px; border: 0; border-radius: 9px; background: var(--ink); color: #fff; font: inherit; font-weight: 600; line-height: 1.3; text-decoration: none; cursor: pointer; }
 .btn:hover { background: #000; }
@@ -148,7 +148,60 @@ html:has(.page) { background: var(--table); }
 .page p + p { margin-top: 14px; }
 .when { margin-top: 44px !important; color: var(--dim); }
 
+.film { display: block; width: 100%; height: auto; margin-top: clamp(28px, 3vw, 44px); border-radius: 10px; background: #084f7d; }
+.film:focus-visible { outline-color: #fff; }
+.film-text { max-width: 44em; margin: 16px 0 clamp(64px, 8vw, 120px); }
+
+/* ---- help: what to do on the left, what you see on the right */
+.page.help > *, .page.news > * { max-width: none; }
+.page .lead { max-width: 34em; }
+.jump { display: flex; flex-wrap: wrap; gap: 8px 26px; margin-top: 22px !important; font-size: 1.1875rem; font-weight: 600; }
+.help h2, .news h2 { margin: 0; font-size: clamp(1.875rem, 3.2vw, 2.75rem); line-height: 1.05; letter-spacing: -0.03em; }
+.help > h2 { margin-top: clamp(64px, 7vw, 104px); scroll-margin-top: 24px; }
+.steps { padding: 0; list-style: none; counter-reset: step; }
+.steps > li { counter-increment: step; display: grid; grid-template-columns: minmax(0, 5fr) minmax(0, 7fr); gap: 24px clamp(32px, 5vw, 80px); align-items: start; padding-block: 36px; scroll-margin-top: 12px; }
+.steps > li + li { border-top: 1px solid #b9c3c9; }
+.steps h3 { display: flex; gap: 0.55em; margin-bottom: 12px; }
+.steps h3::before { content: counter(step); color: var(--red); }
+.steps p { max-width: 34em; }
+.steps figure { margin: 0; }
+.steps figure img { width: 100%; border-radius: 10px; box-shadow: 0 0 0 1px #c5ced3; }
+figcaption { margin-top: 10px; color: var(--dim); font-size: 1rem; }
+.os { padding: 22px 24px; border-radius: 8px; font: 1rem/1.45 "Segoe UI", system-ui, sans-serif; }
+.plainwin { max-width: 470px; background: #fff; box-shadow: 0 0 0 1px #b9c3c9; }
+.os p + p { margin-top: 12px; }
+.os .cap { font-weight: 600; }
+.os.sky { display: flex; flex-direction: column; min-height: 290px; background: #0a5a9c; color: #fff; }
+.os.sky b { margin-bottom: 14px; font-size: 1.3125rem; font-weight: 400; line-height: 1.25; }
+.os .end { display: flex; justify-content: flex-end; gap: 10px; margin-top: auto !important; padding-top: 26px; }
+.os .end span { padding: 5px 16px; background: #e1e6e9; color: var(--ink); white-space: nowrap; }
+.os.sky .end span { background: #fff; }
+.pair { display: grid; grid-template-columns: 1fr 1fr; gap: 16px; }
+.ring { outline: 4px solid #ffcf33; outline-offset: 4px; border-radius: 2px; }
+.plainwin .ring { outline-color: var(--red); }
+.file { display: flex; align-items: center; gap: 12px; margin-top: 14px; }
+.file i { flex: none; width: 30px; height: 36px; border-radius: 4px; background: var(--blue); }
+.file span { flex: 1; } .file em { padding: 0 6px; font-style: normal; font-weight: 700; }
+.os .menu { width: 230px; margin: 14px 0 0 auto; padding: 6px; border-radius: 6px; box-shadow: 0 0 0 1px #b9c3c9; }
+.os .menu span { display: block; padding: 5px 10px; border-radius: 4px; } .os .menu .on { background: #dbe8f1; font-weight: 600; }
+.tick { display: flex; align-items: center; gap: 10px; }
+.tick i { width: 17px; height: 17px; border-radius: 3px; background: var(--blue); clip-path: polygon(0 0, 100% 0, 100% 100%, 0 100%, 0 0, 20% 52%, 42% 76%, 82% 30%, 74% 22%, 42% 58%, 28% 44%, 20% 52%); }
+.switch { display: flex; align-items: center; justify-content: space-between; padding-top: 12px; border-top: 1px solid #d3d9dd; }
+.switch i { position: relative; width: 46px; height: 26px; border-radius: 13px; background: var(--blue); }
+.switch i::after { content: ""; position: absolute; right: 3px; top: 3px; width: 20px; height: 20px; border-radius: 50%; background: #fff; }
+.help .faq { max-width: 50rem; margin-top: 18px; }
+.help .faq details p { max-width: 40em; }
+
+/* ---- what's new: versions down the side, like tabs in a drawer */
+.news section { display: grid; grid-template-columns: 200px minmax(0, 1fr); gap: 12px clamp(28px, 5vw, 80px); margin-top: 56px; padding-top: 32px; border-top: 1px solid #b9c3c9; scroll-margin-top: 12px; }
+.when-where { display: flex; flex-direction: column; gap: 2px; color: var(--dim); }
+.when-where b { color: var(--ink); font-size: 1.5rem; line-height: 1.2; font-variant-numeric: tabular-nums; }
+.news dl { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 330px), 1fr)); gap: 18px 48px; margin: 22px 0 0; max-width: 60rem; }
+.news dt { font-weight: 700; } .news dd { margin: 0; max-width: 32em; }
+.news section img { width: 100%; max-width: 60rem; margin-top: 32px; border-radius: 10px; box-shadow: 0 0 0 1px #c5ced3; }
+
 @media (max-width: 900px) {
+  .steps > li, .news section { grid-template-columns: minmax(0, 1fr); }
   .intro, .two, .tour, .systems { grid-template-columns: minmax(0, 1fr); }
   [role=tablist] { flex-flow: row wrap; gap: 6px; }
   [role=tab] { margin: 0; padding: 8px 13px; font-size: 1.0625rem; box-shadow: inset 0 0 0 1px rgb(255 255 255 / 0.5); }
@@ -161,12 +214,13 @@ html:has(.page) { background: var(--table); }
   .green { --tab: 20vw; } .yellow { --tab: 36vw; } .red { --tab: 52vw; } .grey { --tab: 68vw; }
 }
 @media (max-width: 700px) {
-  .bar nav a:not(:last-child) { display: none; }
+  .bar nav a:not(.keep) { display: none; }
   .table { --cols: 3; --step: 32; --size: 29; --left: 3.6; --drop: 9; --block: 50; --top: 10; --tag: 2.4; height: calc(168 * var(--u)); }
   .table .extra { display: none; }
   .piled img { transform: translate(calc(var(--x) * 0.8 * var(--u)), calc((var(--y) * 1.7 + 4) * var(--u))) rotate(var(--turn)); }
   .label span { height: calc(8 * var(--u)); font-size: calc(3.3 * var(--u)); line-height: calc(7.4 * var(--u)); padding: 0 0.6em; }
   .big { width: max-content; }
+  .pair { grid-template-columns: 1fr; } .os.sky { min-height: 230px; }
   .green { --tab: 14vw; } .yellow { --tab: 26vw; } .red { --tab: 38vw; } .grey { --tab: 50vw; }
   .hundred { grid-template-columns: repeat(10, 1fr); max-width: 330px; }
 }

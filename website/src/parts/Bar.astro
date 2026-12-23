@@ -1,0 +1,8 @@
+---
+const links = [["Features", "/#tour"], ["Privacy", "/#private"], ["Accuracy", "/#accuracy"], ["Help", "/help"], ["What's new", "/new"], ["Download", "/#download"]];
+const here = Astro.url.pathname.replace(/\/$/, "");
+---
+<header class="bar wrap">
+  <a class="brand" href="/"><img src="/logo.svg" alt="" width="38" height="36" />LocalSort</a>
+  <nav aria-label="Website">{links.map(([name, to]) => <a href={to} aria-current={to === here ? "page" : undefined} class={["Help", "Download"].includes(name) ? "keep" : undefined}>{name}</a>)}</nav>
+</header>
