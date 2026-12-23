@@ -108,7 +108,13 @@ LocalSort's own code is under the MIT licence. The app also contains other peopl
 5. `5-time.png`: Go back month by month
 6. `6-dups.png`: Clear out copies safely
 
-**Store logo** (1:1, 300 x 300): `store/logo-300.png`
+**Store logos**
+
+- 9:16 Poster art: `store/poster-1440x2160.png`
+- 1:1 Box art: `store/box-2160x2160.png`
+- 1:1 App tile icon, 300 x 300: `store/logo-300.png`
+- 1:1, 150 x 150: `store/logo-150.png`
+- 1:1, 71 x 71: `store/logo-71.png`
 
 ## Submission options
 
