@@ -8,10 +8,11 @@ const get = (file: string) => `${release.repo}/releases/latest/download/${file}`
 const tour = [
   { id: "home", tab: "Sort into folders", text: "Point LocalSort at your photos. It files them into 13 main folders with about 60 subfolders, and makes a new folder when a photo fits none of them.", alt: "LocalSort's home screen: photos in folders such as Nature, Art, Animals and Travel" },
   { id: "view", tab: "Fix its mistakes", text: "The three best folders are one click away. The more photos you check, the better it learns your own folders. Photos it can't place wait for you in Unsure.", alt: "A photo of a cat in a box, with the suggested folders beside it" },
-  { id: "search", tab: "Search by words", text: "Type what's in the picture. No tags needed. It also finds text inside photos, such as a shop name on a receipt.", alt: "Search results for: a cat in a box" },
+  { id: "search", tab: "Search by words", text: "Type what's in the picture. No tags needed. Add a person, place or year to narrow it down. It also finds text inside photos, such as a shop name on a receipt.", alt: "Search results for: a cat in a box" },
+  { id: "trips", tab: "Look back at trips", text: "Photos taken away from home are grouped by date and place. Give a trip a name, join two, or take photos out. Home also shows what you photographed on this day in past years.", alt: "A list of trips, each with four photos, a place and dates" },
   { id: "map", tab: "See where", text: "Photos that store a location appear on a map that works offline. It shows the nearest town, not the street.", alt: "A world map with groups of photos" },
   { id: "time", tab: "See when", text: "Go back through your photos year by year, with a few from each month.", alt: "A timeline with a group of photos for each month" },
-  { id: "dups", tab: "Clear out copies", text: "It finds copies, near-identical shots and blurry photos. Nothing is removed until you say so, and you can take it back.", alt: "Two near-identical photos, with one marked to keep" },
+  { id: "dups", tab: "Keep the best shot", text: "Took ten photos of one moment? LocalSort suggests the sharpest one where nobody's eyes are closed. It also finds copies and blurry photos. Nothing is removed until you say so, and you can take it back.", alt: "Four shots of the same moment, with the sharpest marked to keep" },
 ];
 const about = "LocalSort sorts your photos into folders on your own computer. No account, no uploads. Free for Windows and Linux.";
 ---
@@ -96,6 +97,9 @@ const about = "LocalSort sorts your photos into folders on your own computer. No
           <div class="also">
             <h3>It also does this</h3>
             <ul>
+              <li><b>Favourites.</b> Press the heart on a photo and find it again in one place.</li>
+              <li><b>Turn and crop.</b> Simple fixes, and the original is always kept.</li>
+              <li><b>Hindi and Gujarati.</b> The whole app, not only English.</li>
               <li><b>Locked folder.</b> Encrypts IDs and private photos with a passphrase only you know.</li>
               <li><b>Faces.</b> Groups photos of the same person. It's off until you turn it on.</li>
               <li><b>Made with AI?</b> Checks whether a picture is likely AI-made. It's a guess, not proof.</li>
@@ -112,10 +116,10 @@ const about = "LocalSort sorts your photos into folders on your own computer. No
         <div class="wrap two">
           <h2>Turn off your <span class="whole">Wi-Fi</span> and it still works</h2>
           <div>
-            <p class="lead">That's the easiest way to check our promise. After the download, LocalSort never needs the internet.</p>
+            <p class="lead">That's the easiest way to check our promise. Once it's installed, LocalSort sorts, searches and shows your photos without the internet.</p>
             <ul class="plain">
               <li>There's no account, no server and no tracking.</li>
-              <li>The AI models come inside the installer.</li>
+              <li>The AI that sorts your photos comes inside the installer. Two extras, face grouping and the AI-picture check, are downloaded only if you press their button. Nothing about you or your photos is sent.</li>
               <li>LocalSort blocks its own internet access while it runs, so a bug can't leak a photo.</li>
               <li>Everything it learns about your photos stays in a file next to them.</li>
               <li>Anyone can read the <a href={release.repo}>source code</a> and check.</li>
@@ -149,7 +153,7 @@ const about = "LocalSort sorts your photos into folders on your own computer. No
         <p class="tab" aria-hidden="true">Download</p>
         <div class="wrap">
           <h2>Get LocalSort</h2>
-          <p class="lead">Free, with everything included. This is version {release.version}, and it's an early one: keep a backup of your photos, as you always should.</p>
+          <p class="lead">Free. This is version {release.version}, and it's an early one: keep a backup of your photos, as you always should.</p>
           <div class="systems">
             <div class="win">
               <h3>Windows 10 and 11</h3>
@@ -181,10 +185,10 @@ const about = "LocalSort sorts your photos into folders on your own computer. No
         <div class="wrap two">
           <h2>Good to know</h2>
           <div class="faq">
-            <details><summary>Does it change my original photos?</summary><p>You choose. LocalSort can copy your photos into the sorted library and leave the originals alone, or move them there. Either way it doesn't edit the pictures.</p></details>
+            <details><summary>Does it change my original photos?</summary><p>You choose. LocalSort can copy your photos into the sorted library and leave the originals alone, or move them there. It never changes a picture by itself. If you turn or crop one, the original is kept and you can bring it back.</p></details>
             <details><summary>How fast is it?</summary><p>Our test sorted about 200 photos in about a minute on a 4-core computer without a graphics card. Reading the text inside photos takes longer. You can keep using LocalSort while it works.</p></details>
             <details><summary>Is there a Mac or phone version?</summary><p>Not as a download. On a Mac you can install it with Python: the steps are in the <a href={`${release.repo}#readme`}>guide on GitHub</a>. There's no phone app.</p></details>
-            <details><summary>Can it recognise the people in my photos?</summary><p>It can group photos that show the same face, if you turn that on. You give the groups names. LocalSort doesn't know who anyone is.</p></details>
+            <details><summary>Can it recognise the people in my photos?</summary><p>It can group photos that show the same face, if you turn that on. The first time, it downloads that part (39 MB). You give the groups names. LocalSort doesn't know who anyone is.</p></details>
             <details><summary>Can I use or change the code?</summary><p>Yes. LocalSort's own code is under the <a href={`${release.repo}/blob/main/LICENSE`}>MIT licence</a>: keep the copyright notice and you can use, change and share it. The installers also contain <a href={`${release.repo}/blob/main/THIRD_PARTY.md`}>other people's work</a> under their own licences.</p></details>
             <details><summary>What happens if I uninstall it?</summary><p>Your sorted folders stay where they are. They're normal folders with normal photos. Only photos in the locked folder need LocalSort and your passphrase, so unlock those first.</p></details>
           </div>
