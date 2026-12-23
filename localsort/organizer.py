@@ -197,6 +197,9 @@ class Index:
             ("lat", "REAL"),  # v0.16: where it was taken, for the map; local only
             ("lon", "REAL"),
             ("dated", "TEXT"),  # v0.16: how we know the date: photo | name | file
+            ("ai_score", "REAL"),  # v0.17: how much it looks AI-made; local only
+            ("ai_mark", "TEXT"),  # what the file itself says about AI
+            ("ai_model", "TEXT"),  # which detector looked; NULL = not checked
         ):
             if col not in have:
                 self.db.execute(f"ALTER TABLE images ADD COLUMN {col} {decl}")
@@ -279,14 +282,14 @@ class Index:
         "id, dest, category, confidence, scores, taken, reviewed, corrected_from, learned,"
         " sensitive, embedding IS NOT NULL, sharpness, width, height, size, blur_ok, action,"
         " trashed_from, sha256, ocr_done, ocr_text IS NOT NULL AND ocr_text != '', filed_by_text,"
-        " no_text"
+        " no_text, ai_score, ai_mark, ai_model"
     )
 
     def _row(self, row) -> dict:
         keys = ("id", "dest", "category", "confidence", "scores", "taken", "reviewed",
                 "corrected_from", "learned", "sensitive", "has_embedding", "sharpness",
                 "width", "height", "size", "blur_ok", "action", "trashed_from", "sha256",
-                "ocr_done", "has_text", "filed_by_text", "no_text")
+                "ocr_done", "has_text", "filed_by_text", "no_text", "ai_score", "ai_mark", "ai_model")
         d = dict(zip(keys, row))
         d["scores"] = json.loads(d["scores"] or "{}")
         for k in ("reviewed", "learned", "sensitive", "has_embedding", "blur_ok", "ocr_done",
@@ -1039,7 +1042,7 @@ def lock_image(dest: Path, index: Index, image_id: int, vault) -> dict:
         " taken=NULL, scores='{}', ocr_text=NULL, ocr_norm=NULL, ocr_done=1,"
         " embedding=NULL, corrected_from=NULL, sharpness=NULL, width=NULL, height=NULL,"
         " size=NULL, trashed_from=NULL, learned=0, filed_by_text=0, no_text=0,"
-        " lat=NULL, lon=NULL, dated=NULL WHERE id=?",
+        " lat=NULL, lon=NULL, dated=NULL, ai_score=NULL, ai_mark=NULL, ai_model=NULL WHERE id=?",
         (str(target), image_id),
     )
     if source:

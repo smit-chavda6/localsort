@@ -37,8 +37,9 @@ folders carry a small **new** mark.
 
 The **only** time LocalSort uses the internet is `localsort setup`, which
 downloads the open-source AI models once from Hugging Face: SigLIP for sorting
-and search (~200 MB), plus OpenCV's two face models (~40 MB, only used if you
-turn on face grouping). It only downloads; it sends nothing about you or your
+and search (~200 MB), OpenCV's two face models (~40 MB, only used if you turn on
+face grouping), and a detector for AI-made pictures (~180 MB, only used when you
+ask). It only downloads; it sends nothing about you or your
 images. After that you can
 unplug the internet for good.
 
@@ -83,7 +84,7 @@ as release `v<version>`. How they're built: `.github/workflows/installers.yml`
 
    It installs LocalSort into its own folder (`~/.localsort/app`), so nothing
    else on your computer changes. It downloads the AI models once (about
-   200 MB, plus a few hundred MB of Python packages) and puts a **LocalSort**
+   420 MB, plus a few hundred MB of Python packages) and puts a **LocalSort**
    shortcut on your Desktop. iPhone photos (HEIC) are supported.
 4. **Double-click LocalSort.** It opens in its own window; no terminal. The
    first time, choose the folders with your photos and where the sorted
@@ -540,6 +541,30 @@ photo shows everything that was read, with a **Copy** button.
   your library's local index. Text from IDs, tickets and bank cards is
   sensitive: it never leaves that file. To skip reading text, sort with
   `--no-ocr`.
+
+## Made with AI?
+
+**Made with AI?** in the sidebar checks one picture from anywhere, or your whole
+library (you can stop and go on later). An open photo has the same button. From a
+terminal: `localsort ai-check picture.jpg`. It all happens on your computer, and
+a picture you check there isn't added to the library.
+
+LocalSort looks at two things:
+
+1. **What the file says.** Many AI programs write it into the file (Content
+   Credentials, or the settings used). LocalSort reads this but can't verify it,
+   and most apps and websites remove it.
+2. **How the picture looks**, judged by
+   [Smaug-AI-Image-Detector](https://huggingface.co/abacusai/Smaug-AI-Image-Detector)
+   by Abacus.AI (Apache-2.0), in a
+   [smaller build](https://huggingface.co/21amd21/smaug-ai-image-detector-web) that
+   runs on an ordinary processor in about 4 seconds a photo.
+
+Its accuracy is still being measured, on the same pictures as other detectors.
+
+So an answer is a likelihood, never proof. Don't accuse anyone because of it.
+"No signs of AI" doesn't mean a picture is real. LocalSort never moves or deletes
+anything because of the answer.
 
 ## Clean up: duplicates, blurry photos, trash
 

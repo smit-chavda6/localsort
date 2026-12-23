@@ -9,5 +9,5 @@ from pathlib import Path
 from localsort.setup_model import download_model
 
 out = Path(__file__).resolve().parent / "build" / "models"
-download_model(out / "siglip-base-p16", faces_dir=out / "faces")
+download_model(out / "siglip-base-p16", faces_dir=out / "faces", ai_dir=out / "ai-check")
 print("Models ready in", out)

@@ -54,5 +54,13 @@ run("sort", str(photos), str(library), "--faces")
 sorted_files = [p for p in library.rglob("*") if p.is_file() and ".localsort" not in p.parts]
 assert len(sorted_files) == 3, sorted_files
 assert any("Documents" in p.parts or "Screenshots" in p.parts for p in sorted_files), sorted_files
+# The AI-picture check: a file that says so, and one the detector has to look at.
+from PIL.PngImagePlugin import PngInfo  # noqa: E402
+
+note = PngInfo()
+note.add_text("parameters", "a cat\nSteps: 20, Sampler: Euler a, CFG scale: 7, Seed: 1")
+sky.save(work / "marked.png", pnginfo=note)
+out = run("ai-check", str(work / "marked.png"), str(photos / "sky.jpg"))
+assert "made with AI, the file itself says" in out and out.count("% AI)") == 2, out
 assert not (home / ".localsort" / "models").exists(), "the packaged app tried to download models"
 print("Smoke test passed:", *[p.relative_to(library) for p in sorted_files], sep="\n  ")

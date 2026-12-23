@@ -7,7 +7,7 @@ import { folderLabel } from "./folders";
 
 export interface Job {
   id: string;
-  kind: "sort" | "download" | "faces" | "text" | "export" | "refile";
+  kind: "sort" | "download" | "faces" | "text" | "export" | "refile" | "ai";
   title: string;
   state: "running" | "done" | "failed";
   step: string;
@@ -121,6 +121,8 @@ class Shell {
       if (!before.length) { app.notify("Every photo is already where LocalSort would put it"); return; }
       app.notify(`Moved ${before.length} photo${before.length === 1 ? "" : "s"} to a better folder`,
         { undo: { label: "sorted again", run: async () => { await api("api/batch", { action: "undo", items: before }); } } });
+    } else if (job.kind === "ai") {
+      app.notify(`${r.stopped ? "Stopped. Checked" : "Checked"} ${r.scanned ?? 0} photos: ${r.found ?? 0} made with AI, or likely`);
     } else if (job.kind === "faces") {
       app.notify(`Checked ${r.scanned ?? 0} photos for faces`);
     } else if (job.kind === "text") {

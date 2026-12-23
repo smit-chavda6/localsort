@@ -70,7 +70,7 @@
       <label class="check"><input type="checkbox" bind:checked={faces} /> <span>Group photos by face, only on this computer</span></label>
     </section>
     {#if !s.model_ready}
-      <p class="muted">First, LocalSort downloads its AI model (about 200 MB). It's the only time it uses the internet, and it
+      <p class="muted">First, LocalSort downloads its AI model (about 420 MB). It's the only time it uses the internet, and it
         sends nothing about you or your photos.</p>
     {/if}
     {#if error}<p class="error" role="alert">{error}</p>{/if}

@@ -40,11 +40,12 @@ def fetch(url: str, target: Path, progress=None) -> None:
 
 
 def download_model(model_dir: Path | None = None, log=print, progress=None,
-                   faces_dir: Path | None = None) -> Path:
+                   faces_dir: Path | None = None, ai_dir: Path | None = None) -> Path:
     """progress(file_name, file_number, file_count, done_bytes, total_bytes), if given."""
+    from . import aidetect
     from .faces import FACE_MODELS
 
-    count = len(MODEL_FILES) + len(FACE_MODELS)
+    count = len(MODEL_FILES) + len(FACE_MODELS) + 1
     model_dir = Path(model_dir or default_model_dir())
     model_dir.mkdir(parents=True, exist_ok=True)
     hashes = {}
@@ -80,4 +81,8 @@ def download_model(model_dir: Path | None = None, log=print, progress=None,
     download_models(faces_dir, log=log, progress=progress and (
         lambda name, i, d, t: progress(name, len(MODEL_FILES) + i, count, d, t)))
     log("Face models ready (used only if you run `localsort faces`).")
+    # The AI-picture detector (~180 MB), used only when you ask for a check.
+    aidetect.download_model(ai_dir, log=log, progress=progress and (
+        lambda name, i, d, t: progress(name, count - 1 + i, count, d, t)))
+    log("AI-picture detector ready (used only when you ask).")
     return model_dir

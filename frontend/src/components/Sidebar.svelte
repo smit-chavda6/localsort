@@ -113,6 +113,7 @@
   <div class="group">
     {@render item("copies", "Duplicates", s?.duplicates.groups, { kind: "duplicates" })}
     {@render item("blur", "Blurry", s?.blurry, { kind: "blurry" })}
+    {@render item("ai", "Made with AI?", undefined, { kind: "ai" })}
     {@render item("trash", "Trash", s?.trash.count, { kind: "trash" }, "#trash")}
   </div>
 

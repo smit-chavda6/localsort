@@ -7,6 +7,7 @@
   import Icon from "./Icon.svelte";
   import Stage from "./Stage.svelte";
   import Tab from "./Tab.svelte";
+  import { aiSays, checkPhoto } from "../lib/ai";
   import { bytes, pct, plural, takenDate, thumb } from "../lib/api";
   import * as act from "../lib/actions";
   import { colorOf } from "../lib/colors";
@@ -177,6 +178,17 @@
     return [takenDate(photo.taken), photo.width ? `${photo.width} × ${photo.height}` : "", photo.size ? bytes(photo.size) : ""]
       .filter(Boolean).join(", ");
   });
+  let asking = $state<number | null>(null);
+  async function askAi() {
+    const id = photo.id;
+    asking = id;
+    try {
+      const got = await checkPhoto(photo);
+      const at = photos.findIndex((p) => p.id === id);
+      if (at >= 0) photos[at] = { ...photos[at], ai: got.ai };
+    } catch (e) { app.fail(e); }
+    asking = null;
+  }
   async function reveal() {
     try { await shell.post("reveal", { image_id: photo.id }); } catch (e) { app.fail(e); }
   }
@@ -231,6 +243,14 @@
       <p class="note">You moved this here from {act.label(photo.corrected_from)}.</p>
     {/if}
     {#if photo.blurry && mode !== "blurry"}<p class="note warn">The photo itself is out of focus or shaky.</p>{/if}
+
+    {#if mode !== "locked" && mode !== "trash"}
+      {#if photo.ai}
+        {#each [aiSays(photo.ai)] as says}<p class="note"><b>{says.title}.</b> {says.more}</p>{/each}
+      {:else}
+        <button class="btn link small ask" disabled={asking !== null} onclick={askAi}>{asking === photo.id ? "Looking, a few seconds…" : "Was this made with AI?"}</button>
+      {/if}
+    {/if}
 
     {#if files}
       <div class="choose">
@@ -324,6 +344,7 @@
   h2 { margin: 0; font-size: var(--t-lg); overflow-wrap: anywhere; }
   .facts { margin: var(--s1) 0; color: var(--dim); font-size: var(--t-sm); }
   .note { margin: calc(-1 * var(--s2)) 0 0; padding: var(--s2) var(--s3); border-radius: 8px; background: var(--sunk); font-size: var(--t-sm); }
+  .ask { align-self: flex-start; }
   .note.warn { color: var(--warn); }
   h3 { margin: 0 0 var(--s3); font-size: var(--t-lg); }
   ul { display: flex; flex-direction: column; gap: var(--s1); margin: 0 0 var(--s2); padding: 0; list-style: none; }

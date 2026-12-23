@@ -329,7 +329,7 @@ class Shell:
 
     def _download(self, job: Job) -> None:
         """Runs `localsort setup` as its own process: the only one allowed online."""
-        job.step = "Downloading the AI model (once, about 200 MB)"
+        job.step = "Downloading the AI models (once, about 420 MB)"
         job.unit = "bytes"
         cmd = self_command()
         if self.model_dir:
@@ -536,7 +536,7 @@ class Shell:
     def do_stop(self, body: dict) -> dict:
         """Stop the running sort or scan after the photos it's working on."""
         job = self.job
-        if job and job.state == "running" and job.kind in ("sort", "faces", "text", "refile"):
+        if job and job.state == "running" and job.kind in ("sort", "faces", "text", "refile", "ai"):
             job.stopping = True
             self.watch_paused = job.kind == "sort"
         return None
@@ -587,6 +587,32 @@ class Shell:
             if not sources:
                 raise ValueError("Add a photo folder in Settings first.")
         self.start_job("sort", "Sorting photos", lambda job: self._sort(job, sources))
+        return None
+
+    def do_ai_scan(self, body: dict) -> dict:
+        """Check every photo not checked yet for signs that it was made with AI."""
+        from . import aidetect
+
+        if self.app is None:
+            raise ValueError("Choose your photos first.")
+
+        def work(job: Job):
+            from .organizer import Index
+
+            if not aidetect.model_installed():
+                self._download(job)
+            job.step, job.unit, job.done, job.total = "Checking for AI pictures", "photos", 0, 0
+
+            def progress(done, total):
+                job.done, job.total = done, total
+
+            try:
+                job.result = aidetect.scan(Index(self.app.dest), aidetect.shared(), progress, lambda: job.stopping)
+            finally:
+                aidetect.release()
+            job.step = "Done"
+
+        self.start_job("ai", "Checking for AI pictures", work)
         return None
 
     def do_refile(self, body: dict) -> dict:

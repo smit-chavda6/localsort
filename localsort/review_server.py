@@ -25,7 +25,7 @@ from importlib import resources
 from pathlib import Path
 from urllib.parse import parse_qs, urlparse
 
-from PIL import Image
+from PIL import Image, UnidentifiedImageError
 
 from .duplicates import DEFAULT_SIMILARITY, find_groups, reclaimable_bytes
 from .organizer import (
@@ -37,6 +37,7 @@ from .picture_search import PictureSearch
 from .places import date_taken, name_of, position
 from .quality import DEFAULT_BLUR_THRESHOLD
 from .vault import Vault, VaultError
+from . import aidetect
 from . import faces as face_data
 from . import display
 from . import export as exporter
@@ -52,7 +53,7 @@ CONTENT_TYPES = {".html": "text/html; charset=utf-8", ".js": "text/javascript; c
                  ".txt": "text/plain; charset=utf-8"}
 SECURITY_HEADERS = {
     "Content-Security-Policy": (
-        "default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self'; font-src 'self';"
+        "default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self' blob:; font-src 'self';"
         " connect-src 'self'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'"
     ),
     "Referrer-Policy": "no-referrer",
@@ -342,6 +343,30 @@ class ReviewApp:
             "people": self._people_count(),
         }
 
+    # --- made with AI? ----------------------------------------------------------
+    def ai_photos(self) -> dict:
+        """What the check found: photos that say they're AI-made, or look it."""
+        with self.lock:
+            self._sync()
+            answers = aidetect.stored(self.index)
+            left = len(aidetect.unchecked(self.index))
+            found = [self._public(item) for i, a in answers.items()
+                     if a["verdict"] in ("made", "edited", "likely", "maybe") and (item := self.index.get(i))]
+        order = {"made": 0, "edited": 1, "likely": 2, "maybe": 3}
+        found.sort(key=lambda p: (order[p["ai"]["verdict"]], -(p["ai"]["score"] or 0)))
+        return {"checked": len(answers), "left": left, "images": found,
+                "ready": aidetect.model_installed()}
+
+    def ai_check(self, image_id: int) -> dict:
+        path = self.image_path(image_id)
+        if path is None or self.is_locked(image_id):
+            raise FileNotFoundError("This photo is no longer in the library.")
+        score, mark = aidetect.check(Path(path), aidetect.shared())
+        with self.lock:
+            aidetect.store(self.index, image_id, score, mark)
+            self.index.commit()
+            return self._public(self.index.get(image_id))
+
     def _people_count(self) -> int:
         with self.lock:
             face_data.ensure_tables(self.index.db)
@@ -608,6 +633,7 @@ class ReviewApp:
             "has_text": item.get("has_text", False),
             "filed_by_text": item.get("filed_by_text", False),
             "no_text": item.get("no_text", False),
+            "ai": aidetect.of(item),
         }
 
     def search(self, query: str) -> dict:
@@ -831,6 +857,8 @@ def make_handler(app: ReviewApp, port_ref: dict, control=None):
                     return self._json(200, app.library())
                 if rest == "api/moments":
                     return self._json(200, app.moments())
+                if rest == "api/ai":
+                    return self._json(200, app.ai_photos())
                 if rest == "api/world":  # the map: part of LocalSort, not fetched from anywhere
                     data = resources.files("localsort").joinpath("data", "world.json.gz").read_bytes()
                     return self._send(200, data, "application/json", {"Content-Encoding": "gzip"})
@@ -918,6 +946,16 @@ def make_handler(app: ReviewApp, port_ref: dict, control=None):
             ):
                 return self._error(403, "bad origin")
             try:
+                # api/ai/check: the picture itself. It's looked at in memory and not kept.
+                if rest == "api/ai/check":
+                    length = int(self.headers.get("Content-Length") or 0)
+                    if length > aidetect.MAX_BYTES:
+                        return self._error(413, "This picture is too big to check.")
+                    data = self.rfile.read(length)
+                    try:
+                        return self._json(200, aidetect.answer(*aidetect.check(data, aidetect.shared())))
+                    except (UnidentifiedImageError, Image.DecompressionBombError):
+                        return self._error(400, "LocalSort can't open this as a picture.")
                 length = min(int(self.headers.get("Content-Length") or 0), 4_000_000)
                 body = json.loads(self.rfile.read(length) or b"{}")
                 if not isinstance(body, dict):
@@ -991,6 +1029,10 @@ def make_handler(app: ReviewApp, port_ref: dict, control=None):
                         and parts[3] == "undo"):
                     item = app.undo_review(int(parts[2]), body)
                     return self._json(200, {"image": item, "summary": app.summary()})
+                # api/images/<id>/ai: does it look AI-made?
+                if (len(parts) == 4 and parts[:2] == ["api", "images"] and parts[2].isdigit()
+                        and parts[3] == "ai"):
+                    return self._json(200, {"image": app.ai_check(int(parts[2]))})
                 # api/images/<id>/<trash|restore|sharp>
                 if (len(parts) == 4 and parts[:2] == ["api", "images"] and parts[2].isdigit()
                         and parts[3] in ("trash", "restore", "sharp")):

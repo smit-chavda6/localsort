@@ -4,6 +4,7 @@
   import Sidebar from "./components/Sidebar.svelte";
   import Toast from "./components/Toast.svelte";
   import TopBar from "./components/TopBar.svelte";
+  import AiPictures from "./views/AiPictures.svelte";
   import Duplicates from "./views/Duplicates.svelte";
   import Home from "./views/Home.svelte";
   import Locked from "./views/Locked.svelte";
@@ -135,6 +136,8 @@
         <PhotoSet title="Blurry" mode="blurry" load={loadBlurry} lede="Photos that were taken out of focus or shaken, worst first.">
           {#snippet empty()}<div class="empty"><h2>Nothing blurry</h2><p>Photos taken out of focus or with a shaky hand are listed here.</p></div>{/snippet}
         </PhotoSet>
+      {:else if v.kind === "ai"}
+        <AiPictures />
       {:else if v.kind === "trash"}
         <PhotoSet title="Trash" mode="trash" load={loadTrash}
                   lede={app.summary?.trash.count ? `${bytes(app.summary.trash.bytes)}. Nothing is deleted until you empty the trash.` : ""}>

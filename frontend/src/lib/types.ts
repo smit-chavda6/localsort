@@ -28,7 +28,12 @@ export interface Photo {
   snippet?: { before: string; match: string; after: string } | null;
   why?: "text" | "looks" | "maybe";
   face_id?: number;
+  /** Null: not checked. */
+  ai?: AiAnswer | null;
 }
+
+/** Was it made with AI? "made" and "edited": the file itself says so. The rest are guesses. */
+export interface AiAnswer { verdict: "made" | "edited" | "likely" | "maybe" | "unlikely" | "small"; score: number | null; by: string }
 
 export interface Person { id: number; name: string | null; photos: number; cover_face: number }
 
@@ -85,6 +90,7 @@ export type View =
   | { kind: "search"; query: string }
   | { kind: "duplicates" }
   | { kind: "blurry" }
+  | { kind: "ai" }
   | { kind: "trash" }
   | { kind: "people" }
   | { kind: "person"; id: number }

@@ -26,7 +26,7 @@
   {#if !compact}
     <div class="under">
       <p>{#if job.detail}{job.detail}{#if job.folder}{" "}went to <Tab folder={job.folder} size={15} /> <b>{label(job.folder)}</b>{/if}{/if}</p>
-      {#if ["sort", "faces", "text"].includes(job.kind) && job.unit !== "bytes"}
+      {#if ["sort", "faces", "text", "refile", "ai"].includes(job.kind) && job.unit !== "bytes"}
         <button class="btn quiet" onclick={stop} disabled={job.stopping}>Stop</button>
       {/if}
     </div>

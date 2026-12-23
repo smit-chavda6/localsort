@@ -50,7 +50,7 @@ def _cmd_setup(args) -> int:
         download_model(args.model_dir, log=lambda _m: None, progress=progress)
         print(json.dumps({"finished": True}), flush=True)
         return 0
-    print("This downloads the AI model files (~200 MB) once. No images or personal data are sent.")
+    print("This downloads the AI model files (~420 MB) once. No images or personal data are sent.")
     download_model(args.model_dir)
     return 0
 
@@ -64,6 +64,32 @@ def _cmd_privacy_check(args) -> int:
         ok &= blocked
     print("All network access is blocked." if ok else "WARNING: something got through.")
     return 0 if ok else 1
+
+
+def _cmd_ai_check(args) -> int:
+    privacy.enable_offline_mode()
+    from . import aidetect
+
+    say = {"made": "made with AI, the file itself says", "edited": "edited with AI, the file itself says",
+           "likely": "likely made with AI", "maybe": "can't tell", "unlikely": "no signs of AI",
+           "small": "too small to tell"}
+    try:
+        detector = aidetect.Detector()
+    except (FileNotFoundError, RuntimeError) as e:
+        print(e, file=sys.stderr)
+        return 2
+    bad = 0
+    for path in args.pictures:
+        try:
+            a = aidetect.answer(*aidetect.check(Path(path), detector))
+        except Exception as e:
+            print(f"{path}: couldn't be opened ({e})", file=sys.stderr)
+            bad = 1
+            continue
+        score = "" if a["score"] is None else f" (looks {a['score']:.0%} AI)"
+        print(f"{path}: {say[a['verdict']]}{score}")
+    print("This is a guess, not proof: some AI pictures are missed, and some real photos look AI-made.")
+    return bad
 
 
 def _cmd_sort(args) -> int:
@@ -906,6 +932,10 @@ def main(argv=None) -> int:
     rc.add_argument("--dry-run", action="store_true", help="show what would move")
     rc.add_argument("--min-confidence", type=float, default=0.5)
     rc.set_defaults(fn=_cmd_recheck)
+
+    ac = sub.add_parser("ai-check", help="guess whether pictures were made with AI (on this computer)")
+    ac.add_argument("pictures", nargs="+")
+    ac.set_defaults(fn=_cmd_ai_check)
 
     fc = sub.add_parser("faces", help="group photos by person (opt-in, on this computer)")
     fc.add_argument("dest")

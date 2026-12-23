@@ -119,7 +119,7 @@
       <p>While LocalSort runs, every network connection it could make is blocked. Your photos, folder names and the text
         read from them stay in your library folder.</p>
       {#if !s.model_ready}
-        <p>The AI model isn't installed yet. Downloading it once (about 200 MB) is the only time LocalSort goes online.</p>
+        <p>The AI model isn't installed yet. Downloading it once (about 420 MB) is the only time LocalSort goes online.</p>
         <button class="btn primary" disabled={shell.busy} onclick={() => run("download")}>Download the AI model</button>
       {/if}
     </div>
