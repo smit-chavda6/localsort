@@ -1,0 +1,412 @@
+{
+ "folders": [
+  {
+   "name": "Pets",
+   "color": "#8f6208"
+  },
+  {
+   "name": "Food",
+   "color": "#b84a08"
+  },
+  {
+   "name": "Nature",
+   "color": "#2b7a39"
+  },
+  {
+   "name": "Animals",
+   "color": "#8a5438"
+  },
+  {
+   "name": "Art",
+   "color": "#8c3fc0"
+  },
+  {
+   "name": "Vehicles",
+   "color": "#3f4fb5"
+  },
+  {
+   "name": "Travel",
+   "color": "#0b70b0"
+  },
+  {
+   "name": "Toys and games",
+   "color": "#7a5c1e"
+  },
+  {
+   "name": "Unsure",
+   "color": "#6a7178"
+  }
+ ],
+ "photos": [
+  {
+   "id": "2073",
+   "alt": "A cat peeking out of a cardboard box",
+   "g": 0,
+   "i": 0,
+   "x": 76.9,
+   "y": 49.1,
+   "turn": 0,
+   "z": 43
+  },
+  {
+   "id": "2171",
+   "alt": "A white puppy",
+   "g": 0,
+   "i": 1,
+   "x": 46.8,
+   "y": 73.2,
+   "turn": -3,
+   "z": 36
+  },
+  {
+   "id": "2064",
+   "alt": "A cat in a patch of sun",
+   "g": 0,
+   "i": 2,
+   "x": 87.9,
+   "y": 50.7,
+   "turn": 7,
+   "z": 21
+  },
+  {
+   "id": "2170",
+   "alt": "A brown dog",
+   "g": 0,
+   "i": 3,
+   "x": 87.2,
+   "y": 72.1,
+   "turn": -15,
+   "z": 37
+  },
+  {
+   "id": "2086",
+   "alt": "Two cats asleep together",
+   "g": 0,
+   "i": 4,
+   "x": 20.0,
+   "y": 71.2,
+   "turn": 11,
+   "z": 25
+  },
+  {
+   "id": "2127",
+   "alt": "Pancakes with berries",
+   "g": 1,
+   "i": 0,
+   "x": 17.9,
+   "y": 20.1,
+   "turn": 6,
+   "z": 14
+  },
+  {
+   "id": "2112",
+   "alt": "A cappuccino",
+   "g": 1,
+   "i": 1,
+   "x": 8.7,
+   "y": 27.3,
+   "turn": -1,
+   "z": 46
+  },
+  {
+   "id": "2097",
+   "alt": "A smiling face made of eggs and a banana",
+   "g": 1,
+   "i": 2,
+   "x": 76.5,
+   "y": 68.6,
+   "turn": 4,
+   "z": 50
+  },
+  {
+   "id": "2055",
+   "alt": "A glass of red drink",
+   "g": 1,
+   "i": 3,
+   "x": 0.5,
+   "y": 70.7,
+   "turn": -6,
+   "z": 1
+  },
+  {
+   "id": "2139",
+   "alt": "A yellow daffodil",
+   "g": 2,
+   "i": 0,
+   "x": 1.4,
+   "y": 50.1,
+   "turn": -12,
+   "z": 16
+  },
+  {
+   "id": "2134",
+   "alt": "Trees standing in a lake",
+   "g": 2,
+   "i": 1,
+   "x": 87.0,
+   "y": 20.1,
+   "turn": -1,
+   "z": 32
+  },
+  {
+   "id": "2023",
+   "alt": "A pale green crystal",
+   "g": 2,
+   "i": 2,
+   "x": 47.0,
+   "y": 48.5,
+   "turn": -2,
+   "z": 13
+  },
+  {
+   "id": "2008",
+   "alt": "Blue evening clouds",
+   "g": 2,
+   "i": 3,
+   "x": 49.5,
+   "y": 2.2,
+   "turn": -3,
+   "z": 25
+  },
+  {
+   "id": "2154",
+   "alt": "Small blue flowers",
+   "g": 2,
+   "i": 4,
+   "x": 27.6,
+   "y": -0.6,
+   "turn": -9,
+   "z": 18
+  },
+  {
+   "id": "2124",
+   "alt": "A hawk on a fence",
+   "g": 3,
+   "i": 0,
+   "x": 39.5,
+   "y": 27.8,
+   "turn": 3,
+   "z": 57
+  },
+  {
+   "id": "2018",
+   "alt": "A blue and yellow fish",
+   "g": 3,
+   "i": 1,
+   "x": 85.0,
+   "y": -2.5,
+   "turn": 16,
+   "z": 39
+  },
+  {
+   "id": "2185",
+   "alt": "A brown horse",
+   "g": 3,
+   "i": 2,
+   "x": 38.8,
+   "y": -3.2,
+   "turn": 16,
+   "z": 14
+  },
+  {
+   "id": "2070",
+   "alt": "An orange butterfly",
+   "g": 3,
+   "i": 3,
+   "x": 19.0,
+   "y": -3.9,
+   "turn": 4,
+   "z": 54
+  },
+  {
+   "id": "2117",
+   "alt": "A small bird on a gate",
+   "g": 3,
+   "i": 4,
+   "x": 66.6,
+   "y": 20.6,
+   "turn": -13,
+   "z": 38
+  },
+  {
+   "id": "2058",
+   "alt": "A clownfish painted on boards",
+   "g": 4,
+   "i": 0,
+   "x": 10.0,
+   "y": 68.1,
+   "turn": -4,
+   "z": 40
+  },
+  {
+   "id": "2136",
+   "alt": "Graffiti along a street",
+   "g": 4,
+   "i": 1,
+   "x": 9.5,
+   "y": 3.7,
+   "turn": -1,
+   "z": 37
+  },
+  {
+   "id": "2161",
+   "alt": "A painted fish taco sign",
+   "g": 4,
+   "i": 2,
+   "x": 37.3,
+   "y": 71.1,
+   "turn": 4,
+   "z": 20
+  },
+  {
+   "id": "2132",
+   "alt": "A pink lit fountain statue",
+   "g": 4,
+   "i": 3,
+   "x": 58.8,
+   "y": 74.5,
+   "turn": -8,
+   "z": 13
+  },
+  {
+   "id": "2039",
+   "alt": "A pale blue car",
+   "g": 5,
+   "i": 0,
+   "x": 66.2,
+   "y": 49.0,
+   "turn": 2,
+   "z": 44
+  },
+  {
+   "id": "2078",
+   "alt": "A white sports car with stripes",
+   "g": 5,
+   "i": 1,
+   "x": 1.4,
+   "y": 3.1,
+   "turn": 3,
+   "z": 27
+  },
+  {
+   "id": "2017",
+   "alt": "A black electric bike",
+   "g": 5,
+   "i": 2,
+   "x": 27.4,
+   "y": 20.9,
+   "turn": 0,
+   "z": 17
+  },
+  {
+   "id": "2122",
+   "alt": "A white car",
+   "g": 5,
+   "i": 3,
+   "x": 76.0,
+   "y": 1.6,
+   "turn": -8,
+   "z": 53
+  },
+  {
+   "id": "2118",
+   "alt": "A Ferris wheel at night",
+   "g": 6,
+   "i": 0,
+   "x": 68.4,
+   "y": 71.9,
+   "turn": 1,
+   "z": 60
+  },
+  {
+   "id": "2189",
+   "alt": "An iron bridge",
+   "g": 6,
+   "i": 1,
+   "x": 48.7,
+   "y": 20.6,
+   "turn": -9,
+   "z": 36
+  },
+  {
+   "id": "2002",
+   "alt": "A statue on a tower",
+   "g": 6,
+   "i": 2,
+   "x": 29.3,
+   "y": 72.9,
+   "turn": -14,
+   "z": 14
+  },
+  {
+   "id": "2186",
+   "alt": "City buildings behind trees",
+   "g": 6,
+   "i": 3,
+   "x": 58.9,
+   "y": 45.6,
+   "turn": -15,
+   "z": 18
+  },
+  {
+   "id": "2042",
+   "alt": "A pile of bright balls",
+   "g": 7,
+   "i": 0,
+   "x": 38.1,
+   "y": 46.0,
+   "turn": -15,
+   "z": 19
+  },
+  {
+   "id": "2158",
+   "alt": "Playing cards on a table",
+   "g": 7,
+   "i": 1,
+   "x": -0.4,
+   "y": 24.6,
+   "turn": -12,
+   "z": 24
+  },
+  {
+   "id": "2012",
+   "alt": "Four chess pieces",
+   "g": 7,
+   "i": 2,
+   "x": 56.5,
+   "y": -0.4,
+   "turn": -5,
+   "z": 47
+  },
+  {
+   "id": "2004",
+   "alt": "A white suitcase with two figures on it",
+   "g": 8,
+   "i": 0,
+   "x": 10.2,
+   "y": 48.7,
+   "turn": -12,
+   "z": 3
+  },
+  {
+   "id": "2113",
+   "alt": "Wooden ducks and a street sign",
+   "g": 8,
+   "i": 1,
+   "x": 20.5,
+   "y": 47.8,
+   "turn": -5,
+   "z": 20
+  },
+  {
+   "id": "2141",
+   "alt": "A framed landscape painting",
+   "g": 8,
+   "i": 2,
+   "x": 59.0,
+   "y": 20.2,
+   "turn": 4,
+   "z": 31
+  }
+ ]
+}

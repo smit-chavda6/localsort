@@ -1,0 +1,203 @@
+---
+import "../site.css";
+import { CONTACT_EMAIL } from "astro:env/server";
+import pile from "../data/pile.json";
+import release from "../data/release.json";
+
+const get = (file: string) => `${release.repo}/releases/latest/download/${file}`;
+const tour = [
+  { id: "home", tab: "Sort into folders", text: "Point LocalSort at your photos. It files them into 13 main folders with about 60 subfolders, and makes a new folder when a photo fits none of them.", alt: "LocalSort's home screen: photos in folders such as Nature, Art, Animals and Travel" },
+  { id: "view", tab: "Fix its mistakes", text: "It shows how sure it is and what else it considered. Move a photo and LocalSort learns from it. Photos it can't place wait for you in Unsure.", alt: "A photo of a cat in a box, with the suggested folders beside it" },
+  { id: "search", tab: "Search by words", text: "Type what's in the picture. No tags needed. It also finds text inside photos, such as a shop name on a receipt.", alt: "Search results for: a cat in a box" },
+  { id: "map", tab: "See where", text: "Photos that store a location appear on a map that works offline. It shows the nearest town, not the street.", alt: "A world map with groups of photos" },
+  { id: "time", tab: "See when", text: "Go back through your photos year by year and month by month.", alt: "A timeline with a photo for each month" },
+  { id: "dups", tab: "Clear out copies", text: "It finds copies, near-identical shots and blurry photos. Nothing is removed until you say so, and you can take it back.", alt: "Two near-identical photos, with one marked to keep" },
+];
+const about = "LocalSort sorts your photos into folders on your own computer. No account, no uploads. Free for Windows and Linux.";
+---
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>LocalSort: sorts your photos without uploading them</title>
+    <meta name="description" content={about} />
+    <meta name="theme-color" content="#e8ebed" />
+    <link rel="icon" href="/logo.svg" type="image/svg+xml" />
+    <link rel="canonical" href={Astro.site} />
+    <link rel="preload" href="/fonts/familjen-latin.woff2" as="font" type="font/woff2" crossorigin />
+    <meta property="og:title" content="LocalSort sorts your photos without uploading them" />
+    <meta property="og:description" content={about} />
+    <meta property="og:type" content="website" />
+    <meta property="og:url" content={Astro.site} />
+    <meta property="og:image" content={new URL("/card.png", Astro.site)} />
+    <meta name="twitter:card" content="summary_large_image" />
+  </head>
+  <body>
+    <a class="skip" href="#main">Skip to the content</a>
+    <header class="bar wrap">
+      <a class="brand" href="/"><img src="/logo.svg" alt="" width="38" height="36" />LocalSort</a>
+      <nav aria-label="Page"><a href="#tour">Features</a><a href="#private">Privacy</a><a href="#accuracy">Accuracy</a><a href="#download">Download</a></nav>
+    </header>
+
+    <main id="main">
+      <section class="hero">
+        <div class="wrap intro">
+          <h1>Sorts your photos without uploading them</h1>
+          <div>
+            <p>LocalSort looks at each photo and files it in the right folder. The AI runs on your own computer, so your photos never leave it.</p>
+            <p class="get">
+              <a class="btn win" href={get(release.windows.file)}>Download for Windows</a>
+              <a class="btn lin" href={get(release.linux.file)}>Download for Linux</a>
+            </p>
+          </div>
+        </div>
+
+        <div class="table sorted" role="group" aria-label="Demo: photos on a table">
+          {pile.folders.map((f, c) => (
+            <p class="label" style={`--c:${c};--color:${f.color}`}><span>{f.name}</span></p>
+          ))}
+          {pile.photos.map((p) => (
+            <img src={`/photos/${p.id}.webp`} alt={p.alt} width="400" height="300" class={p.i > 2 ? "extra" : undefined}
+                 style={`--c:${p.g};--r:${p.i};--x:${p.x};--y:${p.y};--turn:${p.turn}deg;--z:${p.z};--color:${pile.folders[p.g].color}`} />
+          ))}
+          <button id="sort" class="btn big" hidden>Sort these photos</button>
+        </div>
+        <p class="wrap note">LocalSort chose these folders itself. It got one wrong: the crystal in Nature isn't a flower or plant. Three it couldn't place, so it left them in Unsure.</p>
+        <p id="said" class="skip" aria-live="polite"></p>
+      </section>
+
+      <section class="folder blue" id="tour">
+        <p class="tab" aria-hidden="true">Features</p>
+        <div class="wrap">
+          <h2>Then find any photo again</h2>
+          <div class="tour">
+            <div role="tablist" aria-label="Features" aria-orientation="vertical">
+              {tour.map((t, i) => <button role="tab" id={`tab-${t.id}`} aria-controls={`see-${t.id}`} aria-selected={i === 0 ? "true" : "false"} tabindex={i ? -1 : 0}>{t.tab}</button>)}
+            </div>
+            <div class="screens">
+              {tour.map((t, i) => (
+                <div role="tabpanel" id={`see-${t.id}`} aria-labelledby={`tab-${t.id}`} hidden={i > 0}>
+                  <p>{t.text}</p>
+                  <img src={`/shots/${t.id}-1280.webp`} srcset={`/shots/${t.id}-1280.webp 1280w, /shots/${t.id}.webp 2560w`} sizes="(max-width: 900px) 92vw, 860px" width="1280" height="820" alt={t.alt} loading="lazy" />
+                </div>
+              ))}
+            </div>
+          </div>
+          <div class="also">
+            <h3>It also does this</h3>
+            <ul>
+              <li><b>Locked folder.</b> Encrypts IDs and private photos with a passphrase only you know.</li>
+              <li><b>Faces.</b> Groups photos of the same person. It's off until you turn it on.</li>
+              <li><b>Made with AI?</b> Checks whether a picture is likely AI-made. It's a guess, not proof.</li>
+              <li><b>New photos.</b> Watches a folder and sorts what arrives.</li>
+              <li><b>ZIP export.</b> Packs up a folder or a search to share.</li>
+              <li><b>iPhone photos.</b> Opens HEIC files as they are.</li>
+            </ul>
+          </div>
+        </div>
+      </section>
+
+      <section class="folder green" id="private">
+        <p class="tab" aria-hidden="true">Privacy</p>
+        <div class="wrap two">
+          <h2>Turn off your <span class="whole">Wi-Fi</span> and it still works</h2>
+          <div>
+            <p class="lead">That's the easiest way to check our promise. After the download, LocalSort never needs the internet.</p>
+            <ul class="plain">
+              <li>There's no account, no server and no tracking.</li>
+              <li>The AI models come inside the installer.</li>
+              <li>LocalSort blocks its own internet access while it runs, so a bug can't leak a photo.</li>
+              <li>Everything it learns about your photos stays in a file next to them.</li>
+              <li>You can read the <a href={release.repo}>source code</a>.</li>
+            </ul>
+          </div>
+        </div>
+      </section>
+
+      <section class="folder yellow" id="accuracy">
+        <p class="tab" aria-hidden="true">Accuracy</p>
+        <div class="wrap two">
+          <div>
+            <h2>About 8 in 10 land in the right place</h2>
+            <p class="lead">We gave LocalSort 646 varied photos it hadn't been tuned on. For every 100, this is what happened.</p>
+          </div>
+          <div>
+            <div class="hundred" role="img" aria-label="Of every 100 photos: 78 right, 15 wrong, 7 left in Unsure">
+              {Array.from({ length: 100 }, (_, i) => <i class={i < 78 ? "right" : i < 93 ? "wrong" : "unsure"} />)}
+            </div>
+            <ul class="key">
+              <li><i class="right" /><b>78</b> in the right subfolder</li>
+              <li><i class="wrong" /><b>15</b> in a wrong one</li>
+              <li><i class="unsure" /><b>7</b> left for you in Unsure</li>
+            </ul>
+            <p>Your own photos may do better or worse. You can fix a photo with one key, and the more you correct, the more it learns.</p>
+          </div>
+        </div>
+      </section>
+
+      <section class="folder red" id="download">
+        <p class="tab" aria-hidden="true">Download</p>
+        <div class="wrap">
+          <h2>Get LocalSort</h2>
+          <p class="lead">Free, with everything included. This is version {release.version}, and it's an early one: keep a backup of your photos, as you always should.</p>
+          <div class="systems">
+            <div class="win">
+              <h3>Windows 10 and 11</h3>
+              <a class="btn" href={get(release.windows.file)}>Download for Windows</a>
+              <p>{release.windows.mb} MB installer</p>
+              <ol>
+                <li>Open the file you downloaded.</li>
+                <li>Windows may warn that it doesn't know the publisher, because the installer isn't signed yet. Choose <b>More info</b>, then <b>Run anyway</b>.</li>
+                <li>Pick your photo folders and start sorting.</li>
+              </ol>
+            </div>
+            <div class="lin">
+              <h3>Linux</h3>
+              <a class="btn" href={get(release.linux.file)}>Download for Linux</a>
+              <p>{release.linux.mb} MB AppImage for 64-bit Intel and AMD</p>
+              <ol>
+                <li>In the file's properties, allow it to run as a program.</li>
+                <li>Double-click it.</li>
+                <li>Pick your photo folders and start sorting.</li>
+              </ol>
+            </div>
+          </div>
+          <p class="sums">Want to check a download? Compare it with the SHA-256 for <a href={get(release.windows.file + ".sha256")}>Windows</a> or <a href={get(release.linux.file + ".sha256")}>Linux</a>. Older versions are on <a href={`${release.repo}/releases`}>GitHub</a>.</p>
+        </div>
+      </section>
+
+      <section class="folder grey" id="questions">
+        <p class="tab" aria-hidden="true">Questions</p>
+        <div class="wrap two">
+          <h2>Good to know</h2>
+          <div class="faq">
+            <details><summary>Does it change my original photos?</summary><p>You choose. LocalSort can copy your photos into the sorted library and leave the originals alone, or move them there. Either way it doesn't edit the pictures.</p></details>
+            <details><summary>How fast is it?</summary><p>Our test sorted about 200 photos in about a minute on a 4-core computer without a graphics card. Reading the text inside photos takes longer. You can keep using LocalSort while it works.</p></details>
+            <details><summary>Is there a Mac or phone version?</summary><p>Not as a download. On a Mac you can install it with Python: the steps are in the <a href={`${release.repo}#readme`}>guide on GitHub</a>. There's no phone app.</p></details>
+            <details><summary>Can it recognise the people in my photos?</summary><p>It can group photos that show the same face, if you turn that on. You give the groups names. LocalSort doesn't know who anyone is.</p></details>
+            <details><summary>What happens if I uninstall it?</summary><p>Your sorted folders stay where they are. They're normal folders with normal photos. Only photos in the locked folder need LocalSort and your passphrase, so unlock those first.</p></details>
+          </div>
+        </div>
+      </section>
+    </main>
+
+    <footer>
+      <div class="wrap two">
+        <div>
+          <h2>Made by Smit Chavda</h2>
+          <p class="lead">Found a problem, or missing something? Get in touch.</p>
+          <p class="contact">
+            {CONTACT_EMAIL && <><a href={"mailto:" + CONTACT_EMAIL}>{CONTACT_EMAIL}</a><br /></>}
+            <a href="https://github.com/smit-chavda6">github.com/smit-chavda6</a>
+          </p>
+        </div>
+        <div class="small">
+          <p>The photos on this page are from <a href="https://google.github.io/docci/">DOCCI</a> by Yasumasa Onoe and others, used under <a href="https://creativecommons.org/licenses/by/4.0/">CC BY 4.0</a>. They're cropped and made smaller. Dates and places in the screenshots are made up.</p>
+          <p>This website uses no cookies and no tracking. Downloads come from GitHub.</p>
+        </div>
+      </div>
+    </footer>
+    <script src="../scripts/page.ts"></script>
+  </body>
+</html>
