@@ -15,7 +15,7 @@ import sqlite3
 import time
 import uuid
 from dataclasses import dataclass, field
-from datetime import datetime
+from datetime import datetime, timedelta
 from pathlib import Path
 from typing import Callable, Iterable, Protocol
 
@@ -27,6 +27,7 @@ from .categories import SENSITIVE_CATEGORIES
 from .model import EMBED_MODEL, main_of
 from .learning import ExampleBank, Habits, Lessons, apply_examples, apply_habits, to_blob
 from .places import date_taken, position
+from .taught import Taught, apply_taught
 from .quality import analyze
 
 IMAGE_EXTS = {".jpg", ".jpeg", ".png", ".webp", ".bmp", ".gif", ".tif", ".tiff"}
@@ -236,6 +237,9 @@ class Index:
             "CREATE TABLE IF NOT EXISTS folders (name TEXT PRIMARY KEY, descriptions TEXT,"
             " origin TEXT, created REAL)"
         )
+        from .taught import SCHEMA as TAUGHT
+
+        self.db.execute(TAUGHT)
         # Pairs you said are NOT duplicates (smaller id first).
         self.db.execute(
             "CREATE TABLE IF NOT EXISTS not_duplicates (a INTEGER, b INTEGER, PRIMARY KEY (a, b))"
@@ -455,7 +459,23 @@ class Index:
             f" AND embedding IS NOT NULL AND embed_model=? AND category != ? AND {LIVE}",
             (EMBED_MODEL, REVIEW_FOLDER),
         ).fetchall()
+        # Photos in the folders you taught it too, unless you filed the same one since.
+        rows += self.db.execute(
+            "SELECT embedding, folder, pixsig FROM taught WHERE embed_model=?", (EMBED_MODEL,)).fetchall()
         return ExampleBank.from_rows(rows)
+
+    def taught(self) -> Taught | None:
+        """What it learned from folders you sorted before (localsort/taught.py)."""
+        from .model import EMBED_MODEL
+        from .taught import Taught
+
+        rows = self.db.execute("SELECT embedding, folder FROM taught WHERE embed_model=?", (EMBED_MODEL,)).fetchall()
+        if not rows:
+            return None
+        return Taught.from_rows(rows, self.db.execute(
+            "SELECT embedding, category FROM images WHERE reviewed=1 AND embedding IS NOT NULL"
+            f" AND embed_model=? AND category != ? AND {LIVE} ORDER BY id DESC LIMIT 1500",
+            (EMBED_MODEL, REVIEW_FOLDER)).fetchall())
 
     def lessons(self, classifier) -> Lessons | None:
         """What your checked photos teach the sorter; None while there are too few."""
@@ -494,6 +514,50 @@ class Index:
         self.db.execute(
             f"UPDATE images SET taken=COALESCE(?, taken), dated=?, lat=?, lon=? WHERE id=? AND {LIVE}",
             (taken.isoformat() if taken else None, dated, *(at or (None, None)), image_id))
+
+    def set_by_hand(self, ids: list[int], day: str | None = None, shift: int | None = None,
+                    at: tuple[float, float] | None = None, nowhere: bool = False) -> list[list]:
+        """Correct when and where photos were taken, in the library (the files stay as they
+        are). day: the date for all of them; each keeps its time. shift: minutes to add, for a
+        camera whose clock was wrong. at: the place; nowhere: take the place away.
+        Returns what they were, for put_back."""
+        before, rows = [], []
+        for i in ids:
+            got = self.db.execute(f"SELECT taken, dated, lat, lon FROM images WHERE id=? AND {LIVE}", (i,)).fetchone()
+            if got is None:
+                continue
+            before.append([i, *got])
+            taken, dated, lat, lon = got
+            try:
+                when = datetime.fromisoformat(taken) if taken else None
+            except ValueError:
+                when = None
+            if day:
+                d = datetime.fromisoformat(day)
+                # The time in a file's own date is when it was copied: noon says as much.
+                known = when is not None and dated not in ("file", None)
+                when = d.replace(hour=when.hour, minute=when.minute, second=when.second) if known else d.replace(hour=12)
+                dated = "photo" if dated == "photo" else "you"
+            elif shift:
+                if when is None:
+                    continue
+                try:
+                    when, dated = when + timedelta(minutes=shift), "photo" if dated == "photo" else "you"
+                except OverflowError:
+                    raise ValueError("That moves the date too far.") from None
+            if at:
+                lat, lon = at
+            elif nowhere:
+                lat = lon = None
+            rows.append((when.isoformat() if when else None, dated or "file", lat, lon, i))
+        self.db.executemany("UPDATE images SET taken=?, dated=?, lat=?, lon=? WHERE id=?", rows)
+        self.db.commit()
+        return before
+
+    def put_back(self, before: list[list]) -> None:
+        self.db.executemany(f"UPDATE images SET taken=?, dated=?, lat=?, lon=? WHERE id=? AND {LIVE}",
+                            [(t, d, a, o, i) for i, t, d, a, o in before])
+        self.db.commit()
 
     # --- duplicates, blur, trash -------------------------------------------
     def live_with_embeddings(self) -> list[tuple[int, bytes | None, str]]:
@@ -647,11 +711,11 @@ def sort_images(
     if index:
         index.add_run(run.run_id, src, opts.move)
     # Your past corrections in this destination (read-only during a dry run).
-    examples, habits, library_folders = None, None, {}
+    examples, habits, taught, library_folders = None, None, None, {}
     if (dest / INDEX_DIR / "index.sqlite").is_file():
         existing_index = index or Index(dest)
         examples, library_folders = existing_index.examples(), existing_index.folders()
-        habits = existing_index.habits()
+        habits, taught = existing_index.habits(), existing_index.taught()
     from .discover import Discoverer, can_discover
 
     discoverer = None
@@ -705,9 +769,9 @@ def sort_images(
                 qualities.append(None)
         preds = apply_examples(classifier.classify(loaded), examples,
                                [q.get("pixsig") if q else None for q in qualities])
-        preds = apply_habits(preds, habits)
+        preds = apply_taught(apply_habits(preds, habits), taught, opts.min_confidence)
         for p, im, pred, quality in zip(ok_paths, loaded, preds, qualities):
-            new_folder = discoverer.suggest(pred) if discoverer else None
+            new_folder = discoverer.suggest(pred) if discoverer and not getattr(pred, "learned", False) else None
             if new_folder:
                 if classifier.add_folders({new_folder: discoverer.descriptions(new_folder)}) and index:
                     index.add_folder(new_folder, discoverer.descriptions(new_folder), "new")
@@ -917,7 +981,7 @@ def refile_unchecked(dest: Path, index: Index, classifier, opts: SortOptions,
         "SELECT id, embedding FROM images WHERE reviewed=0 AND learned=0 AND filed_by_text=0"
         f" AND no_text=0 AND embedding IS NOT NULL AND embed_model=? AND {LIVE} ORDER BY id",
         (EMBED_MODEL,)).fetchall()
-    habits, moved = index.habits(), []
+    habits, taught, moved = index.habits(), index.taught(), []
     discoverer = None
     if can_discover(classifier):
         classifier.add_folders(index.folders())
@@ -934,9 +998,10 @@ def refile_unchecked(dest: Path, index: Index, classifier, opts: SortOptions,
                 or main_of(item["category"]) in OCR_CATEGORIES):
             continue
         emb = np.frombuffer(blob, dtype=np.float32)
-        pred = apply_habits(classifier.classify_embeddings(emb[None, :]), habits)[0]
+        pred = apply_taught(apply_habits(classifier.classify_embeddings(emb[None, :]), habits), taught,
+                            opts.min_confidence)[0]
         new, confidence = pred.category, pred.confidence
-        idea = discoverer.suggest(pred) if discoverer else None
+        idea = discoverer.suggest(pred) if discoverer and not pred.learned else None
         if idea:
             new = idea
             confidence = opts.min_confidence

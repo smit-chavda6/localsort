@@ -8,7 +8,7 @@ import { folderLabel } from "./folders";
 
 export interface Job {
   id: string;
-  kind: "sort" | "download" | "faces" | "text" | "export" | "refile" | "ai";
+  kind: "sort" | "download" | "faces" | "text" | "export" | "refile" | "ai" | "learn" | "book";
   title: string;
   state: "running" | "done" | "failed";
   step: string;
@@ -24,10 +24,15 @@ export interface Job {
     stopped?: boolean; found?: number;
     faces?: number; people?: number; scanned?: number;
     saved?: string; photos?: number; part?: "model" | "faces" | "ai";
+    pages?: number; missing_photos?: number;
+    source?: string; folders?: OldFolder[];
     moved?: number; before?: { id: number; category: string; to: string }[];
   };
   error: string | null;
 }
+
+/** A folder you sorted yourself, and where its kind of photo could go. */
+export interface OldFolder { name: string; photos: number; to: string | null; why: "name" | "looks" | "yours" | "mixed" | "occasion" | "few" }
 
 export interface Settings {
   sources: string[];
@@ -47,6 +52,9 @@ export interface Settings {
 
 export interface ShellState {
   app: true;
+  version: string;
+  /** From the Microsoft Store, which updates it by itself. */
+  store: boolean;
   pickers: boolean;
   model_ready: boolean;
   faces_ready: boolean;
@@ -116,7 +124,7 @@ class Shell {
 
   /** A task just ended: refresh the library and say how it went. */
   private finished(job: Job) {
-    void app.changed().catch(() => {});
+    if (job.kind !== "learn" && job.kind !== "book") void app.changed().catch(() => {});
     if (job.state === "failed") { app.notify(say(job.error ?? "") || t("Something went wrong"), { error: true }); return; }
     const r = job.result;
     if (job.kind === "sort") {
@@ -139,6 +147,11 @@ class Shell {
       app.notify(t("Read {photos}, {n} with text. Search finds their words now", { photos: plural(r.scanned ?? 0, "photo"), n: r.found ?? 0 }));
     } else if (job.kind === "export" && r.saved) {
       app.notify(t("Saved {photos} to {file}", { photos: plural(r.photos ?? 0, "photo"), file: r.saved }));
+    } else if (job.kind === "learn") {
+      if (!r.stopped) app.teaching = { source: r.source!, folders: r.folders ?? [] };
+    } else if (job.kind === "book" && r.saved) {
+      app.notify(t("Saved the photo book, {pages}: {file}", { pages: plural(r.pages ?? 0, "page"), file: r.saved })
+        + (r.missing_photos ? ". " + t("{n} couldn't be opened", { n: r.missing_photos }) : ""));
     } else if (job.kind === "download") {
       app.notify(r.part === "faces" ? t("Face grouping is ready") : r.part === "ai" ? t("The AI-picture check is ready") : t("The AI model is ready"));
     }

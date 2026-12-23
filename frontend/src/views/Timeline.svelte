@@ -35,8 +35,8 @@
   $effect(() => { void app.filling; untrack(() => { if (!all.length && !loading) void load(); }); });
   $effect(() => () => clearTimeout(again));
 
+  const guessed = $derived(all.filter((p) => p.at && p.guess));
   const undated = $derived(all.filter((p) => !p.at));
-  const guessed = $derived(all.filter((p) => p.at && p.guess).length);
   const years = $derived.by(() => {
     const by = new Map<string, Moment[][]>();
     for (const p of all) {
@@ -72,8 +72,11 @@
 </script>
 
 <Head title={t("Timeline")} lede={waiting ? t("Reading dates from {photos}…", { photos: plural(waiting, "photo") })
-  : guessed ? t("{photos} without a date inside, so the date of the file is used.", { photos: plural(guessed, "photo") }) : ""} />
+  : guessed.length ? t("{photos} without a date inside, so the date of the file is used.", { photos: plural(guessed.length, "photo") }) : ""} />
 
+{#if guessed.length && !waiting}
+  <p class="fix"><button class="btn link" onclick={() => app.go({ kind: "some", title: t("Dates to check"), lede: t("Tick photos from the same day and choose “Date and place”."), ids: guessed.map((p) => p.id), from: "timeline", fix: "day" })}>{t("Correct these dates")}</button></p>
+{/if}
 {#if years.length}
   <div class="wrap">
     <!-- svelte-ignore a11y_no_static_element_interactions -->
@@ -111,6 +114,7 @@
 {/if}
 
 <style>
+  .fix { margin: calc(-1 * var(--s3)) 0 var(--s4); }
   .wrap { display: flex; align-items: flex-start; gap: var(--s5); }
   .years { flex: 1; min-width: 0; }
   section + section { margin-top: var(--s6); }

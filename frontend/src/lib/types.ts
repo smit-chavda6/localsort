@@ -40,7 +40,9 @@ export interface Photo {
 }
 
 /** Turned clockwise by `turn` degrees, then cropped to x, y, width, height (fractions). */
-export interface Edit { turn: number; crop: [number, number, number, number] | null }
+export interface Edit { turn: number; crop: [number, number, number, number] | null; hide?: Hidden[] }
+/** A covered part: x, y, width, height in fractions of the turned photo, before cropping. */
+export type Hidden = [number, number, number, number, "blur" | "solid"]
 
 /** Was it made with AI? "made" and "edited": the file itself says so. The rest are guesses. */
 export interface AiAnswer { verdict: "made" | "edited" | "likely" | "maybe" | "unlikely" | "small"; score: number | null; by: string }
@@ -115,6 +117,10 @@ export interface SearchResults {
   filters: Filters | null;
   /** The words that are left. */
   words: string;
+  /** What Hindi or Gujarati words were read as; null if you typed English. */
+  english: string | null;
+  /** Words LocalSort has no English for. */
+  unknown: string[];
 }
 
 export type View =
@@ -125,7 +131,8 @@ export type View =
   | { kind: "map" }
   | { kind: "timeline" }
   /** Photos chosen on the map or the timeline. */
-  | { kind: "some"; title: string; lede: string; ids: number[]; from: "map" | "timeline" | "home"; month?: string }
+  | { kind: "some"; title: string; lede: string; ids: number[]; from: "map" | "timeline" | "home"; month?: string;
+      /** Opened to correct this. */ fix?: "day" | "place" }
   | { kind: "folder"; name: string }
   /** `plain`: names, places and years in the words are just words. */
   | { kind: "search"; query: string; filters?: Filters; plain?: boolean }

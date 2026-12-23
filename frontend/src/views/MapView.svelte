@@ -23,6 +23,7 @@
 
   let all = $state.raw<Moment[]>([]);
   let total = $state(0);
+  let nowhere = $state.raw<number[]>([]);
   let waiting = $state(0);
   let loading = $state(true);
   let map = $state.raw<WorldMap | null>(null);
@@ -43,6 +44,7 @@
       total = m.all.length;
       const before = all.length;
       all = m.all.filter((p) => p.place);
+      nowhere = m.all.filter((p) => !p.place && !p.hidden).map((p) => p.id);
       waiting = m.waiting;
       if (waiting) again = setTimeout(load, 1500);
       if (!kept.cam && all.length && !before) untrack(() => fit(all, false));
@@ -344,6 +346,10 @@
         {#if all.length}<p>{range ? t("No photos in this part of the map from that time.") : t("No photos in this part of the map.")}
           <button class="btn link" onclick={() => { range = null; fit(all); }}>{t("Show all photos")}</button></p>{/if}
       {/each}
+      {#if nowhere.length && !waiting && !loading}
+        <p class="nowhere">{t("{photos} don't say where they were taken.", { photos: plural(nowhere.length, "photo") })}
+          <button class="btn link" onclick={() => app.go({ kind: "some", title: t("Photos without a place"), lede: t("Tick photos from the same place and choose “Date and place”."), ids: nowhere, from: "map", fix: "place" })}>{t("Give them a place")}</button></p>
+      {/if}
       {#if all.length}<p class="muted small credit">{t("Names are of the nearest town. Map: Natural Earth. Towns: GeoNames, CC BY 4.0.")}</p>{/if}
     {/if}
   </aside>

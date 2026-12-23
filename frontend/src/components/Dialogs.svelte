@@ -109,6 +109,7 @@
     <dt><kbd>Z</kbd></dt><dd>{t("Undo the last decision")}</dd>
     <dt><kbd>H</kbd></dt><dd>{t("Add to Favourites, or take out")}</dd>
     <dt><kbd>R</kbd> <kbd>C</kbd></dt><dd>{t("Turn the photo, or crop it")}</dd>
+    <dt><kbd>B</kbd></dt><dd>{t("Hide a face, a number or an address")}</dd>
     <dt><kbd>T</kbd></dt><dd>{t("Show the text read from the photo")}</dd>
     <dt><kbd>+</kbd> <kbd>-</kbd> <kbd>0</kbd></dt><dd>{t("Zoom in, zoom out, fit, in a photo or the map (or scroll)")}</dd>
     <dt><kbd>F</kbd></dt><dd>{t("Full screen")}</dd>

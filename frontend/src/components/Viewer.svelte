@@ -5,12 +5,14 @@
 <script lang="ts">
   import { tick } from "svelte";
   import Cropper from "./Cropper.svelte";
+  import Hider from "./Hider.svelte";
   import Icon from "./Icon.svelte";
   import Stage from "./Stage.svelte";
   import Tab from "./Tab.svelte";
   import { aiSays, checkPhoto } from "../lib/ai";
   import { bytes, pct, plural, takenDate, thumb } from "../lib/api";
   import * as act from "../lib/actions";
+  import { editOf, rightBox, turnHidden } from "../lib/boxes";
   import { colorOf } from "../lib/colors";
   import { mainOf, subOf } from "../lib/folders";
   import { mark, t } from "../lib/i18n.svelte";
@@ -167,17 +169,28 @@
   const own = $derived(mode !== "trash" && mode !== "locked" && !photo?.missing);
   const heart = () => inPlace((p) => act.favourite(p, !p.favourite));
   let cropping = $state(false);
-  $effect(() => { void photo?.id; cropping = false; });
+  let hiding = $state(false);
+  /** A tool lies over the photo; the rest waits. */
+  const working = $derived(cropping || hiding);
+  $effect(() => { void photo?.id; cropping = hiding = false; });
+  function putAway() { cropping = hiding = false; root?.focus({ preventScroll: true }); }
+  function fixDate() {
+    const id = photo.id;
+    app.fixing = { ids: [id], taken: photo.taken, done: (p) => {
+      const at = photos.findIndex((x) => x.id === id);
+      if (at >= 0 && p) photos[at] = { ...photos[at], taken: p.taken };
+      root?.focus({ preventScroll: true });
+    } };
+  }
   /** Turn it clockwise, keeping the part you chose before. */
   function turn() {
     void inPlace((p) => {
-      const c = p.edited?.crop;
-      const next: Edit = { turn: ((p.edited?.turn ?? 0) + 90) % 360, crop: c ? [1 - c[1] - c[3], c[0], c[3], c[2]] : null };
-      return act.edit(p, next.turn || next.crop ? next : null);
+      const e = p.edited;
+      return act.edit(p, editOf(((e?.turn ?? 0) + 90) % 360, e?.crop ? rightBox(e.crop) : null, turnHidden(e?.hide ?? [], 1)));
     });
   }
   async function saveEdit(e: Edit | null) {
-    if (await inPlace((p) => act.edit(p, e))) { cropping = false; root?.focus({ preventScroll: true }); }
+    if (await inPlace((p) => act.edit(p, e))) putAway();
   }
   async function addAlso() {
     const name = await app.pickFolder(t("Also show this photo in"), photo?.category);
@@ -191,7 +204,7 @@
   // "keep", not "press that button again". (Tabbing to a button still works.)
   $effect(() => { root?.focus({ preventScroll: true }); });
   function takeKeys(e: MouseEvent) {
-    if (e.detail > 0 && !document.querySelector("dialog[open]")) root?.focus({ preventScroll: true });
+    if (e.detail > 0 && !working && !document.querySelector("dialog[open]")) root?.focus({ preventScroll: true });
   }
   function fullscreen() {
     if (document.fullscreenElement) void document.exitFullscreen();
@@ -203,7 +216,7 @@
     if (["INPUT", "SELECT", "TEXTAREA"].includes(t.tagName) || document.querySelector("dialog[open]")) return;
     const k = e.key.length === 1 ? e.key.toLowerCase() : e.key;
     const undo = k === "z" && (e.ctrlKey || e.metaKey) && !e.shiftKey;
-    if (((e.metaKey || e.ctrlKey) && !undo) || e.altKey || !photo || cropping) return;
+    if (((e.metaKey || e.ctrlKey) && !undo) || e.altKey || !photo || working) return;
     const enter = k === "Enter" && t.tagName !== "BUTTON";
     if (k === "ArrowRight") index = Math.min(photos.length - 1, index + 1);
     else if (k === "ArrowLeft") index = Math.max(0, index - 1);
@@ -217,6 +230,7 @@
     else if (own && k === "h") void heart();
     else if (own && k === "r") turn();
     else if (own && k === "c") cropping = true;
+    else if (own && k === "b") hiding = true;
     else if (k === "z") { e.preventDefault(); void app.undo(); }
     else if (k === "t" && photo.has_text) app.textPhoto = photo;
     else if (k === "?") app.keysOpen = true;
@@ -255,7 +269,7 @@
 
 {#if photo}
 <!-- svelte-ignore a11y_no_noninteractive_element_interactions, a11y_click_events_have_key_events -->
-<div class={["viewer", { cropping }]} bind:this={root} role="region" aria-label={t("Photo")} tabindex="-1" onclick={takeKeys}>
+<div class={["viewer", { cropping: working }]} bind:this={root} role="region" aria-label={t("Photo")} tabindex="-1" onclick={takeKeys}>
   <div class="bar">
     <button class="btn quiet" onclick={onclose}><Icon name="back" size={18} /> {title}</button>
     <p class="where">
@@ -265,30 +279,32 @@
       <div class="zoom">
         <button class={["btn icon", { loved: photo.favourite }]} aria-pressed={Boolean(photo.favourite)} disabled={busy} onclick={heart}
                 aria-label={t("Favourite")} title="{photo.favourite ? t('Take out of Favourites') : t('Add to Favourites')} (H)"><Icon name="heart" solid={Boolean(photo.favourite)} /></button>
-        <button class="btn icon" aria-label={t("Turn right")} title="{t('Turn right')} (R)" disabled={busy || cropping} onclick={turn}><Icon name="turn" /></button>
-        <button class="btn icon" aria-label={t("Turn and crop")} title="{t('Turn and crop')} (C)" aria-pressed={cropping} disabled={busy} onclick={() => (cropping = !cropping)}><Icon name="crop" /></button>
+        <button class="btn icon" aria-label={t("Turn right")} title="{t('Turn right')} (R)" disabled={busy || working} onclick={turn}><Icon name="turn" /></button>
+        <button class="btn icon" aria-label={t("Turn and crop")} title="{t('Turn and crop')} (C)" aria-pressed={cropping} disabled={busy || hiding} onclick={() => (cropping = !cropping)}><Icon name="crop" /></button>
+        <button class="btn icon" aria-label={t("Hide details")} title="{t('Hide details')} (B)" aria-pressed={hiding} disabled={busy || cropping} onclick={() => (hiding = !hiding)}><Icon name="cover" /></button>
       </div>
     {/if}
     <div class="zoom" role="group" aria-label={t("Zoom")}>
-      <button class="btn icon" aria-label={t("Zoom out")} title="{t('Zoom out')} (-)" disabled={cropping} onclick={() => stage?.zoomOut()}><Icon name="minus" /></button>
-      <button class="btn amount" title="{t('Fit to window')} (0)" disabled={cropping} onclick={() => stage?.reset()}>{percent}%</button>
-      <button class="btn icon" aria-label={t("Zoom in")} title="{t('Zoom in')} (+)" disabled={cropping} onclick={() => stage?.zoomIn()}><Icon name="plus" /></button>
+      <button class="btn icon" aria-label={t("Zoom out")} title="{t('Zoom out')} (-)" disabled={working} onclick={() => stage?.zoomOut()}><Icon name="minus" /></button>
+      <button class="btn amount" title="{t('Fit to window')} (0)" disabled={working} onclick={() => stage?.reset()}>{percent}%</button>
+      <button class="btn icon" aria-label={t("Zoom in")} title="{t('Zoom in')} (+)" disabled={working} onclick={() => stage?.zoomIn()}><Icon name="plus" /></button>
     </div>
     <button class="btn icon" aria-label={t("Full screen")} title="{t('Full screen')} (F)" onclick={fullscreen}><Icon name="full" /></button>
   </div>
 
   <div class="stage">
     {#key `${photo.id} ${stampOf(photo.id)}`}<Stage bind:this={stage} {photo} bind:percent />{/key}
-    {#if cropping}<Cropper {photo} {busy} onsave={saveEdit} onclose={() => { cropping = false; root?.focus({ preventScroll: true }); }} />{/if}
-    {#if index > 0 && !cropping}
+    {#if cropping}<Cropper {photo} {busy} onsave={saveEdit} onclose={putAway} />{/if}
+    {#if hiding}<Hider {photo} {busy} onsave={saveEdit} onclose={putAway} />{/if}
+    {#if index > 0 && !working}
       <button class="step prev" aria-label={t("Previous photo")} onclick={() => index--}><Icon name="back" size={26} /></button>
     {/if}
-    {#if index < photos.length - 1 && !cropping}
+    {#if index < photos.length - 1 && !working}
       <button class="step next" aria-label={t("Next photo")} onclick={() => index++}><Icon name="next" size={26} /></button>
     {/if}
   </div>
 
-  <aside class="panel" aria-label={t("About this photo")} inert={cropping} bind:this={panel}>
+  <aside class="panel" aria-label={t("About this photo")} inert={working} bind:this={panel}>
     <div>
       <h2 title={photo.name}>{photo.name}</h2>
       <p class="facts">{facts}</p>
@@ -297,6 +313,7 @@
           <button class="btn link small" onclick={reveal}>{t("Show in its folder")}</button>
         {/if}
       {/if}
+      {#if own}<button class="btn link small" onclick={fixDate}>{t("Change date and place")}</button>{/if}
     </div>
 
     {#if photo.edited && own}
@@ -393,7 +410,7 @@
     <button class="btn link small keys" onclick={() => (app.keysOpen = true)}>{t("Keyboard shortcuts")}</button>
   </aside>
 
-  <div class="strip" bind:this={strip} aria-label={t("Photos nearby")} inert={cropping}>
+  <div class="strip" bind:this={strip} aria-label={t("Photos nearby")} inert={working}>
     {#each near as p, i (p.id)}
       <button aria-current={from + i === index ? "true" : undefined} aria-label={p.name} onclick={() => (index = from + i)}>
         {#if !p.missing}<img src={thumb(p.id, 110)} alt="" />{/if}

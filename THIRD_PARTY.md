@@ -46,5 +46,5 @@ without these parts only needs the MIT licence.
 |---|---|---|
 | Towns | [GeoNames](https://www.geonames.org), repacked | CC BY 4.0 |
 | World map | [Natural Earth](https://www.naturalearthdata.com) | public domain |
-| `tuning.npz` | learned from public photo sets, listed in `localsort/data/SOURCES.txt` | some of those sets allow only research or non-commercial use: check their terms before selling LocalSort |
+| `tuning.npz`, `ordinary.npz` | learned from public photo sets, listed in `localsort/data/SOURCES.txt` | some of those sets allow only research or non-commercial use: check their terms before selling LocalSort |
 | Photos on the website | [DOCCI](https://google.github.io/docci/) | CC BY 4.0 |

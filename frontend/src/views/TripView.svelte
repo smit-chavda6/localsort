@@ -51,7 +51,7 @@
 </script>
 
 <button class="btn link back" onclick={() => app.go({ kind: "trips" })}><Icon name="back" size={16} /> {t("Trips and events")}</button>
-<PhotoSet title={trip ? tripName(trip) : " "} lede={trip ? `${tripWhen(trip)}, ${tripSize(trip)}` : ""} mode="library" {load} by="day" story exportParams={params} extra={takeOut}>
+<PhotoSet title={trip ? tripName(trip) : " "} lede={trip ? `${tripWhen(trip)}, ${tripSize(trip)}` : ""} mode="library" {load} by="day" story book exportParams={params} extra={takeOut}>
   {#snippet tools()}
     <div class="tools">
       {#if naming}

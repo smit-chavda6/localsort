@@ -43,6 +43,10 @@ pictures (181 MB). If you install with Python, `localsort setup` downloads them
 (`--part model`, `faces` or `ai` for just one). It only downloads; it sends nothing
 about you or your images. After that you can unplug the internet for good.
 
+**Check for a new version** in Settings goes online too, only when you press it: a
+separate process asks GitHub for the number of the newest release and ends. LocalSort
+never checks by itself. The Microsoft Store version is updated by the Store.
+
 ## Download (Windows and Linux)
 
 No Python, no terminal. Get the latest from the repository's **Releases**
@@ -142,6 +146,21 @@ colour, and that colour follows it through the whole app.
 - **Sort unchecked photos again** (in Settings): after an update that sorts
   better, moves the photos you haven't checked to better folders. It can be
   undone, and photos you checked stay where they are.
+- **Learn from folders you sorted before** (in Settings): choose the folder that holds
+  them. LocalSort looks at up to 60 photos in each, suggests what to learn, and you
+  decide per folder. Folders that hold many kinds of photos, or one event, aren't
+  suggested. Your old folders are only looked at. New photos follow your way only when
+  they clearly look like yours: with 8 folders of 30 photos each, 57% of the photos that
+  belonged there were filed there, and 4% of the others were too; with 12 photos in each,
+  41% and 2%. **Forget** undoes it.
+- **Date and place** (tick photos, or open one): set the day, shift a wrong camera clock,
+  or choose a town, for many photos at once. It's saved in the library, not in the files.
+- **Hide details** (<kbd>B</kbd> in a photo): cover a face, number or address before you
+  share the photo. The saved picture has nothing left under the cover; the original is
+  kept in the library (`.localsort/originals`). Use Solid for numbers and addresses.
+- **Slideshow** and **Photo book**: a trip, your favourites or ticked photos on the full
+  screen, or as a PDF to print. The PDF holds no camera notes or locations, only the date
+  and place you choose to print.
 - **Locked folder**: set it up with a passphrase; the recovery key is shown
   once, to write down. You can change the passphrase there too.
 - **Cloud warning**: LocalSort never uploads anything, but OneDrive, Dropbox,
@@ -547,6 +566,13 @@ real matches scored +0.025 to +0.07, and words that matched nothing
 ("sunset", "red car", "a dog") never went above +0.018. So matches need +0.02,
 and "might also match" covers +0.012 to +0.02.
 
+You can also type in Hindi or Gujarati (लाल गाड़ी, દરિયો), or their words in English
+letters (samundar). LocalSort has a list of about 500 everyday words and places, finds names of
+your people and places by their sound, and shows what it looked for. The list knew 73%
+of the words in 8,503 Hindi photo descriptions written by other people; many of the
+rest were grammar words. No such test set was found for Gujarati. A word it doesn't
+know is still looked for in file names and in text.
+
 Filler words like "a", "the" and "of" are ignored in text matching. Add
 `--text-only` or `--pictures-only` to search just one way. Searching by picture
 needs the model from `localsort setup`. Photos sorted before this version
@@ -747,7 +773,8 @@ screen that learns from corrections, duplicate and blur detection with a
 recoverable trash, on-device OCR with text search, search by what's in the
 picture, an offline map and timeline, watch folders, an encrypted locked folder, on-device face grouping,
 ZIP export with location removal, trips, favourites, best shot, turn and crop,
-search filters, and Hindi and Gujarati. A cloud mode, if ever added,
+search filters, Hindi and Gujarati (also in search), learning from folders you sorted
+before, dates and places by hand, hiding details, slideshow and photo book. A cloud mode, if ever added,
 will be opt-in per folder and off by default.
 
 ## Licence

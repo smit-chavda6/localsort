@@ -10,6 +10,7 @@
   import Grid from "../components/Grid.svelte";
   import Head from "../components/Head.svelte";
   import Icon, { type IconName } from "../components/Icon.svelte";
+  import Slideshow from "../components/Slideshow.svelte";
   import Viewer, { type Mode } from "../components/Viewer.svelte";
   import { batch, favourite, type BatchAction } from "../lib/actions";
   import { plural } from "../lib/api";
@@ -23,13 +24,17 @@
   // A list of photos in rows. Opening one shows it in the viewer; ticking some
   // brings up what you can do with all of them.
   let {
-    title, lede = "", folder = null, load, mode, exportParams = null, caption, tools, empty, by = "auto", extra, story = false,
+    title, lede = "", folder = null, load, mode, exportParams = null, caption, tools, empty, by = "auto", extra, story = false, book = false, fix,
   }: {
     title: string; lede?: string; folder?: string | null; load: () => Promise<Photo[]>; mode: Mode;
     exportParams?: URLSearchParams | null; caption?: (p: Photo) => string; tools?: Snippet; empty?: Snippet;
     /** Headings: by day (inside one month), or by month or year when that suits. */
     by?: "auto" | "day";
     story?: boolean;
+    /** Offer to make a photo book of it. */
+    book?: boolean;
+    /** Opened to correct this about these photos. */
+    fix?: "day" | "place";
     /** One more thing to do with the ticked photos. */
     extra?: { label: string; icon: IconName; run: (ids: number[]) => Promise<void> };
   } = $props();
@@ -176,9 +181,22 @@
     try { await extra!.run(picked); picked = []; } catch (e) { app.fail(e); }
     busy = false;
   }
+  // ---- showing them
+  let show = $state<Photo[] | null>(null);
+  const chosenOnes = () => photos.filter((p) => picked.includes(p.id));
+  const makeBook = (list: Photo[]) => (app.booking = { photos: $state.snapshot(list) as Photo[], title: title.trim(), subtitle: "" });
+  function fixDates(ids = picked) {
+    const first = photos.find((p) => ids.includes(p.id));
+    app.fixing = { ids: [...ids], taken: ids.length === 1 ? first?.taken : null, start: fix, done: () => (picked = []) };
+  }
+  let menu = $state(false);
+  function shut(e: Event) { if (menu && !(e.target as HTMLElement).closest(".more-menu")) menu = false; }
+  $effect(() => { if (!picked.length) menu = false; });
+
   function onkeydown(e: KeyboardEvent) {
     const t = e.target as HTMLElement;
-    if (open || !selectable || ["INPUT", "SELECT", "TEXTAREA"].includes(t.tagName) || document.querySelector("dialog[open]")) return;
+    if (e.key === "Escape" && menu) { menu = false; return; }
+    if (open || show || !selectable || ["INPUT", "SELECT", "TEXTAREA"].includes(t.tagName) || document.querySelector("dialog[open]")) return;
     if (e.key === "a" && (e.ctrlKey || e.metaKey)) picked = photos.map((p) => p.id);
     else if (e.key === "Escape" && picked.length) picked = [];
     else if (picked.length && !e.ctrlKey && !e.metaKey && files && e.key === "m") void moveTo();
@@ -188,9 +206,9 @@
   }
 </script>
 
-<svelte:window {onkeydown} />
+<svelte:window {onkeydown} onclick={shut} />
 
-<div inert={open}>
+<div inert={open || show !== null}>
 <Head {title} {lede} {folder}>
   {#snippet actions()}
     {#if files && unchecked.length}
@@ -198,6 +216,15 @@
     {/if}
     {#if mode === "blurry" && photos.length > 1}
       <button class="btn quiet danger" onclick={trashAll} disabled={busy}>{t("Move all to trash")}</button>
+    {/if}
+    {#if sortable && photos.length > 1}
+      <button class="btn quiet" onclick={() => (show = $state.snapshot(photos) as Photo[])}><Icon name="play" size={18} /> {t("Slideshow")}</button>
+    {/if}
+    {#if book && shell.on && photos.length}
+      <button class="btn quiet" onclick={() => makeBook(photos)}><Icon name="book" size={18} /> {t("Photo book")}</button>
+    {/if}
+    {#if fix && photos.length}
+      <button class="btn primary" onclick={() => fixDates(photos.map((p) => p.id))}><Icon name="when" size={18} /> {t("Set for all {n}", { n: photos.length })}</button>
     {/if}
     {#if exportParams && photos.length}
       <button class="btn quiet" onclick={() => (app.exportQuery = exportParams)}><Icon name="zip" size={18} /> {t("Export ZIP")}</button>
@@ -242,7 +269,17 @@
       <button class="btn" onclick={() => all("file")} disabled={busy}><Icon name="check" size={18} /> {t("Correct here")}</button>
       <button class="btn" onclick={() => all(allLoved ? "unfavourite" : "favourite")} disabled={busy}><Icon name="heart" size={18} solid={allLoved} /> {allLoved ? t("Take out of Favourites") : t("Favourite")}</button>
       {#if extra}<button class="btn" onclick={doExtra} disabled={busy}><Icon name={extra.icon} size={18} /> {extra.label}</button>{/if}
-      {#if app.summary?.locked.set_up}<button class="btn" onclick={() => all("lock")} disabled={busy}><Icon name="lock" size={18} /> {t("Lock")}</button>{/if}
+      <button class="btn" onclick={() => fixDates()} disabled={busy}><Icon name="when" size={18} /> {t("Date and place")}</button>
+      <span class="more-menu">
+        <button class="btn icon" aria-label={t("More")} title={t("More")} aria-haspopup="menu" aria-expanded={menu} onclick={() => (menu = !menu)}><Icon name="more" size={18} /></button>
+        {#if menu}
+          <span class="menu" role="menu">
+            <button role="menuitem" onclick={() => { menu = false; show = $state.snapshot(chosenOnes()) as Photo[]; }}><Icon name="play" size={18} /> {t("Slideshow")}</button>
+            {#if shell.on}<button role="menuitem" onclick={() => { menu = false; makeBook(chosenOnes()); }}><Icon name="book" size={18} /> {t("Photo book")}</button>{/if}
+            {#if app.summary?.locked.set_up}<button role="menuitem" onclick={() => { menu = false; void all("lock"); }}><Icon name="lock" size={18} /> {t("Lock")}</button>{/if}
+          </span>
+        {/if}
+      </span>
     {:else if mode === "blurry"}
       <button class="btn" onclick={() => all("sharp")} disabled={busy}><Icon name="check" size={18} /> {t("Keep")}</button>
     {:else if mode === "trash"}
@@ -259,7 +296,13 @@
   <Viewer bind:photos bind:index={idx} {mode} {title} {stays} onclose={close} />
 {/if}
 
+{#if show}<Slideshow photos={show} {title} onclose={() => (show = null)} />{/if}
+
 <style>
+  .more-menu { position: relative; }
+  .menu { position: absolute; right: 0; bottom: calc(100% + 10px); display: grid; min-width: 180px; padding: 5px; border: 1px solid var(--line); border-radius: 10px; background: var(--sheet); box-shadow: var(--shadow); }
+  .menu button { display: flex; align-items: center; gap: var(--s2); min-height: 40px; padding: 0 var(--s3); border: 0; border-radius: 7px; background: none; text-align: left; white-space: nowrap; }
+  .menu button:hover { background: var(--sunk); }
   .view { display: flex; flex-wrap: wrap; align-items: center; gap: var(--s2) var(--s4); margin-bottom: var(--s3); }
   .view .muted { margin-right: auto; }
   .size { display: flex; align-items: center; gap: var(--s2); color: var(--dim); }

@@ -1,5 +1,6 @@
 <script lang="ts">
   import Icon from "./Icon.svelte";
+  import { editOf, turnHidden } from "../lib/boxes";
   import { mark, t } from "../lib/i18n.svelte";
   import type { Edit, Photo } from "../lib/types";
 
@@ -115,7 +116,9 @@
 
   // ---- saving
   const whole = $derived(box.x < 0.002 && box.y < 0.002 && box.w > 0.996 && box.h > 0.996);
-  const result = $derived<Edit | null>(whole && !turn ? null : { turn, crop: whole ? null : [box.x, box.y, box.w, box.h] });
+  /** Hidden parts stay where they are on the photo. */
+  const hide = $derived(turnHidden(was?.hide ?? [], (turn - (was?.turn ?? 0)) / 90));
+  const result = $derived<Edit | null>(editOf(turn, whole ? null : [box.x, box.y, box.w, box.h], hide));
   const near = (a: Edit | null, b: Edit | null) => (a?.turn ?? 0) === (b?.turn ?? 0)
     && (a?.crop ?? [0, 0, 1, 1]).every((v, i) => Math.abs(v - (b?.crop ?? [0, 0, 1, 1])[i]) < 0.002);
   const changed = $derived(!near(result, was));
@@ -151,6 +154,7 @@
            onload={(e) => { nw = (e.currentTarget as HTMLImageElement).naturalWidth; nh = (e.currentTarget as HTMLImageElement).naturalHeight; }}
            style:width="{nw * fit}px" style:height="{nh * fit}px" style:transform="translate(-50%, -50%) rotate({angle}deg)" />
       {#if fit}
+        {#each hide as [x, y, bw, bh], i (i)}<i class="covered" style:left="{x * 100}%" style:top="{y * 100}%" style:width="{bw * 100}%" style:height="{bh * 100}%"></i>{/each}
         <div class={["keep", { moving: drag }]} style:left="{box.x * 100}%" style:top="{box.y * 100}%" style:width="{box.w * 100}%" style:height="{box.h * 100}%">
           <button class="hold" data-how="move" aria-label={t("The part to keep. Arrow keys move it.")} onpointerdown={(e) => down(e, "move")} onkeydown={keys}></button>
           <i class="v1"></i><i class="v2"></i><i class="h1"></i><i class="h2"></i>
@@ -189,6 +193,7 @@
   .frame { position: relative; }
   img { position: absolute; left: 50%; top: 50%; max-width: none; user-select: none; transition: transform 0.22s ease-out; }
   .keep { position: absolute; box-shadow: 0 0 0 9999px color-mix(in srgb, var(--ground) 74%, transparent); outline: 2px solid #fff; }
+  .covered { position: absolute; background: #18181a; }
   .hold { position: absolute; inset: 0; border: 0; padding: 0; background: none; cursor: move; }
   .keep i { position: absolute; background: rgba(255, 255, 255, 0.55); opacity: 0; pointer-events: none; }
   .moving i { opacity: 1; }

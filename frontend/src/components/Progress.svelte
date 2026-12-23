@@ -28,7 +28,7 @@
   {#if !compact}
     <div class="under">
       <p>{#if job.detail}{#if job.folder}<Tab folder={job.folder} size={15} /> <Rich text={"{file} went to **{folder}**"} params={{ file: job.detail, folder: label(job.folder) }} />{:else}{say(job.detail)}{/if}{/if}</p>
-      {#if ["sort", "faces", "text", "refile", "ai", "download"].includes(job.kind)}
+      {#if ["sort", "faces", "text", "refile", "ai", "download", "learn", "book"].includes(job.kind)}
         <button class="btn quiet" onclick={stop} disabled={job.stopping}>{t("Stop")}</button>
       {/if}
     </div>

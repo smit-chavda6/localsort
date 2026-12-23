@@ -8,3 +8,6 @@ tuning.npz     One vector per folder, learned from the fingerprints of 6,165 lab
                Cars, FUNSD, and public receipt and website screenshot sets. Several of
                these allow research and non-commercial use only: check their terms before
                selling LocalSort.
+
+ordinary.npz: averages of four fingerprints each from the same labelled photos as
+tuning.npz (packaging/make_ordinary.py). words.txt: written for LocalSort.

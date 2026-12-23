@@ -52,3 +52,13 @@ Folder names starting with _ are kept for LocalSort itself.
 This photo is no longer in its folder.
 The original of this photo is missing, so it can't be changed again.
 Folder names can't be empty, start or end with a dot, or contain < > : " \ | ? *
+Looking at your folders
+Making the photo book
+Choose the folder again.
+Choose at least one folder to learn.
+LocalSort already learns from the photos you check in the library. Choose an older folder.
+LocalSort couldn't ask. Check the internet connection and try again.
+None of these photos can be opened.
+Too many hidden parts in one photo.
+Choose a date first.
+That moves the date too far.

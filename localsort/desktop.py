@@ -159,6 +159,14 @@ class Native:
     def save_file(self, title: str, name: str) -> str | None:
         return None
 
+    def open_website(self, address: str) -> None:
+        """In your own browser, which is allowed online; LocalSort isn't."""
+        if sys.platform == "win32":
+            os.startfile(address)  # type: ignore[attr-defined]
+        else:
+            subprocess.Popen(["open" if sys.platform == "darwin" else "xdg-open", address],
+                             stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+
     def reveal(self, path: Path) -> None:
         """Show a folder in the computer's file manager."""
         path = Path(path)
@@ -199,8 +207,9 @@ class WindowNative(Native):
     def save_file(self, title: str, name: str) -> str | None:
         if self.window is None:
             return None
+        kind = Path(name).suffix[1:]
         got = self.window.create_file_dialog(self._dialog("SAVE"), save_filename=name,
-                                             file_types=("ZIP files (*.zip)",))
+                                             file_types=(f"{kind.upper()} files (*.{kind})",))
         if not got:
             return None
         return got[0] if isinstance(got, (list, tuple)) else str(got)
@@ -225,6 +234,7 @@ class Shell:
         self._watch_thread: threading.Thread | None = None
         self.watch_paused = False  # after you stop a sort, until you start one again
         self._get_faces = False  # download face grouping during the first sort
+        self._looked: dict = {}  # what was seen in the folders you may teach it
         self.watch_note = ""  # last thing the watcher did, for the settings screen
         if self.settings["library"] and self._library_ready(Path(self.settings["library"])):
             try:
@@ -243,7 +253,7 @@ class Shell:
         return (lib / ".localsort" / "index.sqlite").is_file()
 
     def state(self) -> dict:
-        from . import aidetect
+        from . import __version__, aidetect, update
         from .faces import models_installed
         from .ocr import available
         from .start import cloud_service
@@ -251,6 +261,8 @@ class Shell:
         photos = default_photos_folder()
         return {
             "app": True,
+            "version": __version__,
+            "store": update.from_store(),
             "pickers": self.native.pickers,
             "model_ready": self.model_ready(),
             "faces_ready": models_installed(),
@@ -355,7 +367,7 @@ class Shell:
         if self.model_dir:
             cmd += ["--model-dir", str(self.model_dir)]
         cmd += ["setup", "--progress", "--part", part]
-        env = dict(os.environ)
+        env = privacy.outside_env()
         kwargs = {}
         if sys.platform == "win32":
             kwargs["creationflags"] = 0x08000000  # CREATE_NO_WINDOW
@@ -577,7 +589,7 @@ class Shell:
         if job and job.state == "running" and job.process is not None:
             job.stopping = True
             job.process.terminate()
-        elif job and job.state == "running" and job.kind in ("sort", "faces", "text", "refile", "ai"):
+        elif job and job.state == "running" and job.kind in ("sort", "faces", "text", "refile", "ai", "learn", "book"):
             job.stopping = True
             self.watch_paused = job.kind == "sort"
         return None
@@ -663,6 +675,172 @@ class Shell:
             raise ValueError("Choose your photos first.")
         self.start_job("refile", "Sorting again", self._refile)
         return None
+
+    # --- folders you sorted before ------------------------------------------------
+    def do_learn_look(self, body: dict) -> dict:
+        """Look at the folders in {folder}. What was seen waits for do_learn."""
+        from . import taught
+
+        if self.app is None:
+            raise ValueError("Choose your photos first.")
+        path = body.get("folder")
+        root = Path(path.strip()).expanduser().resolve() if isinstance(path, str) and path.strip() else None
+        if root is None or not root.is_dir():
+            raise ValueError(f"Can't find the folder {path}.")
+        lib = self.app.dest
+        if root == lib or lib in root.parents:
+            raise ValueError("LocalSort already learns from the photos you check in the library. Choose an older folder.")
+
+        def work(job: Job):
+            from .categories import DEFAULT_CATEGORIES
+            from .organizer import Index
+
+            job.step, job.unit = "Looking at your folders", "photos"
+            if not self.model_ready():
+                self._download(job)
+                job.step = "Looking at your folders"
+            job.done = job.total = 0
+
+            def progress(done, total):
+                job.done, job.total = done, total
+
+            folders = [*DEFAULT_CATEGORIES, *Index(lib).folders()]
+            with self._sort_lock:
+                clf = self.classifier()
+                clf.lessons = None  # as LocalSort sees them before it has learned anything
+                got = taught.look(root, clf, folders, lib, progress, lambda: job.stopping)
+            self._looked = {"source": str(root), "found": got["found"], "library": lib}
+            job.step = "Done"
+            job.result = {"source": str(root), "folders": got["folders"], "stopped": job.stopping}
+
+        self.start_job("learn", "Looking at your folders", work)
+        return None
+
+    def do_learn(self, body: dict) -> dict:
+        """Learn the folders you chose: {choices: {your folder: LocalSort folder}}."""
+        from . import taught
+
+        if self.app is None or not self._looked or self._looked["library"] != self.app.dest:
+            raise ValueError("Choose the folder again.")
+        choices = body.get("choices")
+        if not isinstance(choices, dict) or not choices or not all(isinstance(v, str) for v in choices.values()):
+            raise ValueError("Choose at least one folder to learn.")
+        with self.app.lock:
+            n = taught.learn(self.app.index, self._looked["source"], self._looked["found"], choices)
+            self.app._changed()
+        self._looked = {}
+        return {"photos": n, "folders": len(choices)}
+
+    def do_learned(self, body: dict) -> dict:
+        """What it learned from; {forget: source} forgets one."""
+        from . import taught
+
+        if self.app is None:
+            return {"learned": []}
+        with self.app.lock:
+            if isinstance(body.get("forget"), str):
+                taught.forget(self.app.index, body["forget"])
+            return {"learned": taught.lessons_from(self.app.index)}
+
+    # --- updates ----------------------------------------------------------------
+    def do_check_update(self, body: dict) -> dict:
+        """Ask, because you pressed the button, whether there's a newer version. A separate
+        process does it: this one can't go online."""
+        from . import __version__, update
+
+        kwargs = {"creationflags": 0x08000000} if sys.platform == "win32" else {}
+        try:
+            done = subprocess.run([*self_command(), "setup", "--check-update"], capture_output=True, text=True,
+                                  timeout=30, env=privacy.outside_env(), **kwargs)
+            latest = json.loads(done.stdout)["latest"]
+        except (OSError, ValueError, KeyError, subprocess.TimeoutExpired):
+            raise ValueError("LocalSort couldn't ask. Check the internet connection and try again.") from None
+        return {"latest": latest, "newer": update.numbers(latest) > update.numbers(__version__)}
+
+    def do_get_update(self, body: dict) -> dict:
+        """Open the download page in your browser."""
+        from . import update
+
+        self.native.open_website(update.WEBSITE)
+        return {"ok": True}
+
+    # --- photo book ---------------------------------------------------------------
+    @staticmethod
+    def _drawn(asked) -> dict:
+        """{text: PNG in base64} from the window, which joins the letters of every script."""
+        import base64
+        import io
+
+        from PIL import Image
+
+        out = {}
+        if asked is not None and not isinstance(asked, dict):
+            raise ValueError("bad request")
+        for text, png in (asked or {}).items():
+            try:
+                im = Image.open(io.BytesIO(base64.b64decode(png, validate=True)), formats=["PNG"])
+                if im.width > 8000 or im.height > 3000:
+                    raise ValueError
+                im.load()
+            except (ValueError, TypeError, OSError):
+                raise ValueError("bad request") from None
+            out[text] = im
+        return out
+
+    def do_book(self, body: dict) -> dict:
+        """Save a photo book: {photos: [{id, caption}], title, subtitle, cover, size, most,
+        drawn}."""
+        from . import photobook
+
+        if self.app is None:
+            raise ValueError("Choose your photos first.")
+        asked, title, subtitle = body.get("photos"), body.get("title") or "", body.get("subtitle") or ""
+        size, most = body.get("size", "a4"), body.get("most", 4)
+        if (not isinstance(asked, list) or not all(isinstance(p, dict) and type(p.get("id")) is int
+                                                   and isinstance(p.get("caption", ""), str) for p in asked)
+                or not isinstance(title, str) or not isinstance(subtitle, str)
+                or size not in photobook.PAGES or type(most) is not int or not 1 <= most <= 4):
+            raise ValueError("bad request")
+        drawn = self._drawn(body.get("drawn"))
+        photos, cover = [], None
+        for p in asked[:2000]:
+            path = self.app.image_path(p["id"])
+            if path is not None and not self.app.is_locked(p["id"]):
+                if p["id"] == body.get("cover"):
+                    cover = len(photos)
+                photos.append({"path": path, "caption": p.get("caption", "")})
+        if not photos:
+            raise ValueError("None of these photos can be opened.")
+        safe = re.sub(r'[<>:"/\\|?*\x00-\x1f]+', "", title).strip(" .")[:60] or "Photo book"
+        target = self.native.save_file(str(body.get("dialog") or "Save photo book")[:100], f"{safe}.pdf")
+        if not target:
+            return {"saved": None}
+        target = Path(target)
+        if target.suffix.lower() != ".pdf":
+            target = target.with_name(target.name + ".pdf")
+
+        def work(job: Job):
+            job.step, job.total = "Making the photo book", len(photos)
+
+            def progress(done, total):
+                job.done, job.total = done, total
+
+            tmp = target.with_name(target.name + ".part")
+            try:
+                with open(tmp, "wb") as f:
+                    made = photobook.write(photos, f, title.strip(), subtitle.strip(), cover, size, most,
+                                           drawn, progress, lambda: job.stopping)
+                tmp.replace(target)
+            except InterruptedError:
+                job.result = {"stopped": True}
+                return
+            finally:
+                tmp.unlink(missing_ok=True)
+            job.step = "Done"
+            job.result = {"saved": str(target), "photos": made["photos"], "pages": made["pages"], "missing_photos": made["missing"]}
+
+        self.start_job("book", "Making the photo book", work)
+        return {"saved": str(target)}
 
     def do_download(self, body: dict) -> dict:
         """Download one part, because you asked for it: model | faces | ai."""

@@ -135,6 +135,12 @@
   {/if}
   {#if some(now)}<button class="btn link small" onclick={() => app.go({ kind: "search", query: words, plain: true })}>{t("Clear filters")}</button>{/if}
 </div>
+{#if res?.english && !looking && !guessed}
+  <p class="read">{t("LocalSort looked for “{words}”.", { words: res.english })}</p>
+{/if}
+{#if res?.unknown.length && !looking}
+  <p class="read">{t("No picture word for {words} yet, so it was only looked for in names and text.", { words: res.unknown.map((w) => `“${w}”`).join(", ") })}</p>
+{/if}
 {#if guessed && res}
   <p class="read">{res.words ? t("LocalSort looked for “{words}” with these filters.", { words: res.words }) : t("LocalSort read these filters from your words.")}
     <button class="btn link" onclick={() => app.go({ kind: "search", query: view.query, plain: true })}>{t("Search for the words instead")}</button></p>

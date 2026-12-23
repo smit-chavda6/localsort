@@ -30,6 +30,17 @@ def _cmd_app(args) -> int:
 
 
 def _cmd_setup(args) -> int:
+    if args.check_update:
+        import json
+
+        from .update import newest
+
+        try:
+            print(json.dumps({"latest": newest()}))
+        except Exception as e:
+            print(e, file=sys.stderr)
+            return 1
+        return 0
     from .setup_model import PARTS, download_model
 
     parts = tuple(args.part or PARTS)
@@ -841,6 +852,7 @@ def main(argv=None) -> int:
     su.add_argument("--part", action="append", choices=("model", "faces", "ai"),
                     help="only this part: the sorter, face grouping or the AI-picture check")
     su.add_argument("--progress", action="store_true", help=argparse.SUPPRESS)
+    su.add_argument("--check-update", action="store_true", help="only ask whether there's a newer LocalSort")
     su.set_defaults(fn=_cmd_setup)
     sub.add_parser("privacy-check", help="prove the network is blocked").set_defaults(
         fn=_cmd_privacy_check

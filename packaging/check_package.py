@@ -62,6 +62,10 @@ assert not (home / ".localsort" / "models").exists(), "sorting tried to download
 sorted_files = [p for p in library.rglob("*") if p.is_file() and ".localsort" not in p.parts]
 assert len(sorted_files) == 3, sorted_files
 assert any("Documents" in p.parts or "Screenshots" in p.parts for p in sorted_files), sorted_files
+# The update button's question. GitHub limits how often the build machines may ask (403, 429).
+r = subprocess.run([str(cli), "setup", "--check-update"], env=env, capture_output=True, text=True, timeout=120)
+print(r.stdout, r.stderr[-1500:])
+assert '"latest"' in r.stdout or any(x in r.stdout + r.stderr for x in ("403", "429")), "the update check failed"
 # The parts that are only downloaded when asked for.
 run("setup", "--part", "faces")
 run("setup", "--part", "ai")

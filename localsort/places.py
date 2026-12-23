@@ -11,6 +11,7 @@ from __future__ import annotations
 
 import math
 import re
+import unicodedata
 from datetime import datetime, timedelta
 from functools import lru_cache
 from pathlib import Path
@@ -125,6 +126,7 @@ class _Towns:
             self.big_country, people = text("big_country"), z["big_people"]
             self.countries = dict(zip(text("codes"), text("countries")))
             self.region = [_RENAMED.get((c, r), r) for c, r in zip(self.country, self.region)]
+        self.people = np.asarray(people)
         # A photo in a suburb is easier to find under its city.
         self.reach = np.select([people >= 5_000_000, people >= 1_000_000], [25.0, 15.0], 8.0)
 
@@ -177,6 +179,64 @@ def _name(lat: float, lon: float) -> tuple[str, str, str]:
     if near[j] <= 1 and t.big_country[j] == t.country[i]:
         return t.big_name[j], t.state(j) or t.region[i], country
     return t.name[i], t.region[i], country
+
+
+def find_places(text: str, limit: int = 8) -> list[dict]:
+    """Towns, regions and countries whose name starts with (or holds) `text`, the best
+    known first: [{town, region, country, lat, lon}]. From the list in LocalSort."""
+    from .words import english
+
+    wanted = _plain(english(text)[0])
+    parts = [p.strip() for p in wanted.split(",") if p.strip()]
+    if not parts or len(parts[0]) < 2:
+        return []
+    t, first = _towns(), parts[0]
+    found: dict[tuple, tuple] = {}
+
+    def add(rank, at):
+        lat = float(np.degrees(np.arcsin(np.clip(at[2], -1, 1))))
+        lon = float(np.degrees(np.arctan2(at[1], at[0])))
+        n = name_of(lat, lon)
+        key = (n["town"], n["region"], n["country"])
+        # (A suburb is shown as its city, which isn't what you typed.)
+        if n["town"] and (rank[0] == 1 or first in _plain(n["town"])) and all(any(p in _plain(k) for k in key[1:]) for p in parts[1:]):
+            if key not in found or rank < found[key][0]:
+                found[key] = (rank, {**n, "lat": round(lat, 5), "lon": round(lon, 5)})
+
+    big, small = _plain_names()
+    for j, name in enumerate(big):
+        if first in name:
+            add((0 if name == first else 3 if name.startswith(first) else 5, -int(t.people[j])), t.big_at[j])
+    tried = 0
+    for i, name in enumerate(small):
+        if name == first or (len(first) >= 3 and tried < 400 and name.startswith(first)):
+            tried += name != first
+            add((2 if name == first else 4, len(name)), t.at[i])
+    # A region or a country: its biggest town stands for it.
+    for j in np.argsort(-t.people):
+        if first in (_plain(t.state(int(j))), _plain(t.countries.get(t.big_country[j], ""))):
+            add((1, -int(t.people[j])), t.big_at[j])
+            if sum(r[0][0] == 1 for r in found.values()) >= 4:
+                break
+    if not any(r[0][0] == 1 for r in found.values()):
+        # A region without a big town (Goa): the towns nearest its middle.
+        inside = [i for i, r in enumerate(t.region) if r.lower() == first]
+        if inside:
+            middle = t.at[inside].mean(axis=0)
+            for i in np.argsort(-(t.at[inside] @ middle))[:3]:
+                add((1, int(i)), t.at[inside[int(i)]])
+    return [n for _, n in sorted(found.values(), key=lambda x: x[0])[:limit]]
+
+
+def _plain(text: str) -> str:
+    text = unicodedata.normalize("NFD", text.casefold())
+    return "".join(c for c in text if not unicodedata.combining(c)).strip()
+
+
+@lru_cache(maxsize=1)
+def _plain_names() -> tuple[list[str], list[str]]:
+    t = _towns()
+    return [_plain(n) for n in t.big_name], [_plain(n) for n in t.name]
 
 
 def name_of(lat: float, lon: float) -> dict:

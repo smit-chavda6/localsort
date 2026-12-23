@@ -17,6 +17,7 @@ import os
 import socket
 
 _ENABLED = False
+_proxies: dict[str, str] = {}  # what was set before the guard, for the download process
 _original_connect = socket.socket.connect
 _original_connect_ex = socket.socket.connect_ex
 _original_create_connection = socket.create_connection
@@ -73,12 +74,18 @@ def enable_offline_mode() -> None:
     # Drop proxy settings so nothing is routed through a local relay.
     for var in list(os.environ):
         if var.lower() in ("http_proxy", "https_proxy", "all_proxy", "ftp_proxy"):
-            del os.environ[var]
+            _proxies[var] = os.environ.pop(var)
     socket.socket.connect = _guarded_connect
     socket.socket.connect_ex = _guarded_connect_ex
     socket.create_connection = _guarded_create_connection
     socket.getaddrinfo = _guarded_getaddrinfo
     _ENABLED = True
+
+
+def outside_env() -> dict[str, str]:
+    """The environment for `localsort setup`, the one command that may go online. Some
+    networks only reach the internet through the proxy set there."""
+    return {**os.environ, **_proxies}
 
 
 def disable_offline_mode() -> None:

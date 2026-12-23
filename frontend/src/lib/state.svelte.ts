@@ -1,6 +1,7 @@
 import { api } from "./api";
 import { seedColors } from "./colors";
 import { plural, t } from "./i18n.svelte";
+import type { OldFolder } from "./shell.svelte";
 import type { Photo, Summary, View } from "./types";
 
 /** `run` may give back the photo as it is again, so an open viewer can show it. */
@@ -35,6 +36,12 @@ class AppState {
   confirming = $state<{ title: string; text: string; ok: string; danger: boolean;
                         answer: (yes: boolean) => void } | null>(null);
   askingPath = $state<{ title: string; text: string; answer: (path: string | null) => void } | null>(null);
+  /** Photos whose date or place is being corrected. */
+  fixing = $state<{ ids: number[]; taken?: string | null; start?: "day" | "place"; done?: (p?: Photo) => void } | null>(null);
+  /** Photos becoming a book. */
+  booking = $state<{ photos: Photo[]; title: string; subtitle: string } | null>(null);
+  /** Folders you sorted before, looked at and waiting for your choice. */
+  teaching = $state<{ source: string; folders: OldFolder[] } | null>(null);
   private undoStack: UndoStep[] = [];
   private toastTimer: ReturnType<typeof setTimeout> | undefined;
   private knownTotal: number | null = null;

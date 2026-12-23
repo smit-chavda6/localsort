@@ -1,9 +1,12 @@
 <script lang="ts">
+  import BookMaker from "./components/BookMaker.svelte";
   import Dialogs from "./components/Dialogs.svelte";
   import FolderPicker from "./components/FolderPicker.svelte";
   import Sidebar from "./components/Sidebar.svelte";
+  import Teach from "./components/Teach.svelte";
   import Toast from "./components/Toast.svelte";
   import TopBar from "./components/TopBar.svelte";
+  import WhenWhere from "./components/WhenWhere.svelte";
   import AiPictures from "./views/AiPictures.svelte";
   import Duplicates from "./views/Duplicates.svelte";
   import Home from "./views/Home.svelte";
@@ -108,7 +111,7 @@
           {#snippet empty()}<div class="empty"><p>{t("No photos yet. Choose “Add photos” to sort some.")}</p></div>{/snippet}
         </PhotoSet>
       {:else if v.kind === "favourites"}
-        <PhotoSet title={t("Favourites")} mode="library" load={loadFavourites} exportParams={new URLSearchParams({ fav: "1" })}>
+        <PhotoSet title={t("Favourites")} mode="library" load={loadFavourites} book exportParams={new URLSearchParams({ fav: "1" })}>
           {#snippet empty()}<div class="empty"><h2>{t("No favourites yet")}</h2><p>{t("Press the heart on a photo, or H while it's open, and it's listed here. It stays in its folder too.")}</p></div>{/snippet}
         </PhotoSet>
       {:else if v.kind === "trips"}
@@ -122,7 +125,7 @@
       {:else if v.kind === "some" && loadSome}
         <button class="btn link back" onclick={() => app.go({ kind: v.from })}><Icon name="back" size={16} /> {v.from === "map" ? t("Map") : v.from === "home" ? t("Home") : t("Timeline")}</button>
         {#key v.ids}
-          <PhotoSet title={v.title} lede={v.lede} mode="library" load={loadSome} by={v.month ? "day" : "auto"} />
+          <PhotoSet title={v.title} lede={v.lede} mode="library" load={loadSome} book fix={v.fix} by={v.month ? "day" : "auto"} />
         {/key}
       {:else if v.kind === "folder" && loadFolder}
         {#key v.name}
@@ -179,6 +182,9 @@
 {/if}
 <FolderPicker />
 <Dialogs />
+<WhenWhere />
+<BookMaker />
+<Teach />
 <Toast />
 
 <style>

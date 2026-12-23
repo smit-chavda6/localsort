@@ -1,17 +1,24 @@
-"""Turn and crop photos in the library. The original is always kept.
+"""Turn and crop photos in the library, and hide parts of them. The original is always kept.
 
 The first time you change a photo, its file is copied to .localsort/originals.
 Every later change starts again from that original, so nothing is lost by
 changing your mind, and "Back to the original" puts the very same file back.
 Your own folders outside the library are never touched.
 
-An edit is {"turn": 0|90|180|270 clockwise, "crop": [x, y, w, h] or None}: first
-the turn, then the crop, in fractions of the turned photo.
+An edit is {"turn": 0|90|180|270 clockwise, "crop": [x, y, w, h] or None, "hide":
+[[x, y, w, h, "blur"|"solid"], ...]}: first the turn, then the hidden parts, then the
+crop, all in fractions of the turned photo. "hide" is left out when there's nothing.
+
+Hidden parts are painted over in the file itself. "solid" is one colour. "blur" keeps
+at most CELLS coarse colours across the part, so there's no face to bring back; still,
+letters and numbers can sometimes be guessed from coarse colours, so the screen
+suggests "solid" for those.
 """
 
 from __future__ import annotations
 
 import json
+import math
 import os
 import shutil
 from pathlib import Path
@@ -21,6 +28,8 @@ from PIL import Image, ImageOps
 from .quality import analyze
 
 ORIGINALS = "originals"
+CELLS = 6       # how many blocks of colour are left across a blurred part
+MOST_HIDDEN = 200
 SMALLEST = 16  # pixels; a crop smaller than this is a slip of the hand
 _SAME_FORMAT = {"JPEG", "PNG", "WEBP", "TIFF", "BMP"}
 _JPEG_SUFFIXES = {".jpg", ".jpeg", ".jfif", ".jpe"}
@@ -42,7 +51,20 @@ def clean(edit: dict | None) -> dict | None:
         if w <= 0 or h <= 0:
             raise ValueError("bad crop")
         crop = None if w > 0.998 and h > 0.998 else [round(v, 5) for v in (x, y, w, h)]
-    return {"turn": turn, "crop": crop} if turn or crop else None
+    hide = []
+    for h in edit.get("hide") or []:
+        if (not isinstance(h, (list, tuple)) or len(h) != 5 or h[4] not in ("blur", "solid") or not all(
+                type(v) in (int, float) and -0.001 <= v <= 1.001 for v in h[:4])):
+            raise ValueError("bad hidden part")
+        x, y = max(0.0, float(h[0])), max(0.0, float(h[1]))
+        w, t = min(1.0 - x, float(h[2])), min(1.0 - y, float(h[3]))
+        if w > 0 and t > 0:
+            hide.append([*(round(v, 5) for v in (x, y, w, t)), h[4]])
+    if len(hide) > MOST_HIDDEN:
+        raise ValueError("Too many hidden parts in one photo.")
+    if not (turn or crop or hide):
+        return None
+    return {"turn": turn, "crop": crop, **({"hide": hide} if hide else {})}
 
 
 # --- where a face is after an edit ---------------------------------------------
@@ -69,6 +91,26 @@ def map_box(box, old: dict | None, new: dict | None):
 _TURN = {90: Image.Transpose.ROTATE_270, 180: Image.Transpose.ROTATE_180, 270: Image.Transpose.ROTATE_90}
 
 
+def cover(im: Image.Image, hide: list) -> Image.Image:
+    """The picture with these parts painted over. Nothing of them is left."""
+    im = im.convert("RGB") if im.mode not in ("RGB", "L", "RGBA") else im.copy()
+    W, H = im.size
+    for x, y, w, h, how in hide:
+        # Outwards, so no edge of it shows.
+        box = (int(x * W), int(y * H), min(W, math.ceil((x + w) * W)), min(H, math.ceil((y + h) * H)))
+        size = (max(1, box[2] - box[0]), max(1, box[3] - box[1]))
+        part = im.crop(box)
+        if how == "solid":
+            plain = {"L": 24, "RGB": (24, 24, 26), "RGBA": (24, 24, 26, 255)}[im.mode]
+            im.paste(plain, box)
+            continue
+        k = CELLS / max(size)
+        few = part.resize((max(1, round(size[0] * k)), max(1, round(size[1] * k))), Image.BOX)
+        few = few.quantize(16).convert(im.mode) if im.mode == "RGB" else few  # and only a few colours
+        im.paste(few.resize(size, Image.BICUBIC), box)
+    return im
+
+
 def _write(original: Path, edit: dict, folder: Path) -> tuple[Path, str]:
     """The edited picture in a temporary file, and the suffix it should have."""
     with Image.open(original) as im:
@@ -85,6 +127,8 @@ def _write(original: Path, edit: dict, folder: Path) -> tuple[Path, str]:
         exif.pop(0x0112, None)
         if edit["turn"]:
             up = up.transpose(_TURN[edit["turn"]])
+        if edit.get("hide"):
+            up = cover(up, edit["hide"])
         if edit["crop"]:
             W, H = up.size
             x, y, w, h = edit["crop"]

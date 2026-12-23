@@ -3,6 +3,7 @@ parts of the app that are downloaded only when you ask."""
 
 import io
 import json
+import time
 from datetime import datetime, timedelta
 from pathlib import Path
 
@@ -369,6 +370,7 @@ def test_moments_need_time_and_likeness(lib, monkeypatch):
         got = app.best_shots()
         if not got["left"]:
             break
+        time.sleep(0.02)  # it looks at them in the background
     g, = got["groups"]
     assert g["keep"] == b and g["notes"] == {a: ["soft"], b: ["sharpest"]}
     app.not_duplicates([a, b])

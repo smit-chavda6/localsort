@@ -20,6 +20,7 @@ import secrets
 import sqlite3
 import threading
 import webbrowser
+from datetime import datetime
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from importlib import resources
 from pathlib import Path
@@ -34,7 +35,7 @@ from .organizer import (
 )
 from .ocr import OCR_CATEGORIES, get_reader, snippet
 from .picture_search import PictureSearch
-from .places import date_taken, name_of, position
+from .places import date_taken, find_places, name_of, position
 from .quality import DEFAULT_BLUR_THRESHOLD
 from .vault import Vault, VaultError
 from . import aidetect
@@ -46,6 +47,7 @@ from . import export as exporter
 from . import find
 from . import quick
 from . import trips
+from . import words
 
 AUTO_LOCK_SECONDS = 600  # the locked folder closes again after 10 idle minutes
 
@@ -93,6 +95,7 @@ class ReviewApp:
         self._data_version = None
         self._trips: list[dict] | None = None  # trips and events, cached until a change
         self._trip_undo: dict[str, tuple] = {}
+        self._when_undo: dict[str, list] = {}
         self._moments: list[list[int]] | None = None  # shots of the same moment, same
         self._judging = False  # looking at sharpness and eyes
         self._unjudged: set[int] = set()  # photos that couldn't be looked at
@@ -292,6 +295,10 @@ class ReviewApp:
         y = int(year) if year and year.isdigit() else None
         with self.lock:
             face_data.ensure_tables(self.index.db)
+            if q:
+                label = q  # as you typed it
+                q = self._in_english(q)[0]
+            typed = label if q else None
             items = exporter.select(self.index, [folder] if folder else None, y, person_id,
                                     q[:200] if q else None, self.pictures.clip if self.pictures else None)
             if filters.place or filters.favourite or filters.trip or len(filters.people) > 1:
@@ -309,7 +316,7 @@ class ReviewApp:
                                             (person_id,)).fetchone()
                 label = (row[0] if row and row[0] else f"Person {person_id}")
             if q:
-                label = f"Search {q}"
+                label = f"Search {typed}"
         return items, label, keep
 
     def export_preview(self, query: dict) -> dict:
@@ -689,6 +696,80 @@ class ReviewApp:
             self._changed()
             return self._public(item), old["edited"]
 
+    def find_faces(self, image_id: int) -> list[list[float]]:
+        """Where the faces are, for hiding them: [x, y, w, h] in fractions of the photo as
+        it was turned, before cropping."""
+        with self.lock:
+            item = self.index.get(image_id)
+        path = self.original_path(image_id)  # takes the lock itself
+        if item is None or path is None:
+            raise KeyError(image_id)
+        if not face_data.models_installed():
+            raise ValueError("Download face grouping first.")
+        with Image.open(path) as im:
+            boxes = [f["box"] for f in face_data.FaceEngine().faces(im)]
+        turned = {"turn": (item["edited"] or {}).get("turn", 0), "crop": None}
+        out = []
+        for b in boxes:
+            x, y, w, h = edit.map_box(b, None, turned)
+            x, y, w, h = x - w * 0.12, y - h * 0.12, w * 1.24, h * 1.24  # hair and chin too
+            x0, y0 = max(0.0, x), max(0.0, y)
+            out.append([round(v, 4) for v in (x0, y0, min(1.0, x + w) - x0, min(1.0, y + h) - y0)])
+        return out
+
+    # --- when and where, corrected by you --------------------------------------
+    def when_where(self, body: dict) -> dict:
+        """{ids, day?: "2019-05-04", shift?: minutes, place?: [lat, lon] | "none"} ->
+        {changed, undo}; {undo} puts things back."""
+        with self.lock:
+            if "undo" in body:
+                before = self._when_undo.pop(str(body["undo"]), None)
+                if before is None:
+                    raise ValueError("This can't be undone any more.")
+                self.index.put_back(before)
+                self._changed()
+                return {"changed": len(before), **self._one(before)}
+            ids, day, shift, place = body.get("ids"), body.get("day"), body.get("shift"), body.get("place")
+            if not isinstance(ids, list) or not ids or not all(type(i) is int for i in ids):
+                raise ValueError("ids must be a list of photo ids")
+            if day is not None:
+                try:
+                    good = isinstance(day, str) and 1826 <= datetime.strptime(day, "%Y-%m-%d").year <= 2100
+                except ValueError:
+                    good = False
+                if not good:
+                    raise ValueError("Choose a date first.")
+            if shift is not None and (type(shift) is not int or abs(shift) > 60 * 24 * 366 * 60):
+                raise ValueError("That moves the date too far.")
+            at = None
+            if isinstance(place, list):
+                if len(place) != 2 or not all(type(v) in (int, float) for v in place) or not (
+                        -90 <= place[0] <= 90 and -180 <= place[1] <= 180):
+                    raise ValueError("bad place")
+                at = (float(place[0]), float(place[1]))
+            elif place not in (None, "none"):
+                raise ValueError("bad place")
+            before = self.index.set_by_hand(ids[:20000], day, shift, at, place == "none")
+            self._changed()
+            key = secrets.token_hex(8)
+            self._when_undo[key] = before
+            while len(self._when_undo) > 50:
+                self._when_undo.pop(next(iter(self._when_undo)))
+            return {"changed": len(before), "undo": key, **self._one(before)}
+
+    def _one(self, before: list[list]) -> dict:
+        """A single photo as it is now, so an open viewer can show it."""
+        return {"image": self._public(self.index.get(before[0][0]))} if len(before) == 1 else {}
+
+    def _names(self) -> list[str]:
+        """People and places in this library, to recognise them in Hindi and Gujarati letters."""
+        o = find.options(self.index)
+        return [p["name"] for p in o["people"]] + [n for p in o["places"] for n in (p["town"] or p["region"] or p["country"],)]
+
+    def _in_english(self, query: str) -> tuple[str, list[str]]:
+        # Caller holds the lock. Reading the names takes a moment: only when it's needed.
+        return words.english(query, self._names() if words.has_indic(query) else ())
+
     # --- trips and events -------------------------------------------------------
     def _all_trips(self) -> list[dict]:
         # Caller holds the lock.
@@ -856,8 +937,10 @@ class ReviewApp:
         `read`: names, places and years among the words become filters."""
         with self.lock:
             self._sync()
-            asked, only, people = query, None, None
             face_data.ensure_tables(self.index.db)
+            typed = query
+            query, unknown = self._in_english(query)
+            asked, only, people = query, None, None
             if read and not filters:
                 filters, query = find.read(self.index, query)
                 if filters and not find.matching(self.index, filters):
@@ -868,20 +951,29 @@ class ReviewApp:
                 ids = find.matching(self.index, filters)
                 only = set(ids)
             extra = {"filters": filters.public() if filters else None, "words": query,
+                     # What it was read as, when you didn't type English.
+                     "english": query if asked != typed else None, "unknown": unknown,
                      "picture_search": self.pictures is not None}
             if filters and not query:
                 return {"text": [], "maybe": [], "people": people or [], **extra,
                         "pictures": [{**self._public(i), "why": "filter"} for i in map(self.index.get, ids) if i]}
             text_hits = []
-            for item, words in self.index.search(query, limit=300 if only is None else 100_000):
-                if only is not None and item["id"] not in only:
+            limit = 300 if only is None else 100_000
+            hits = self.index.search(query, limit=limit)
+            if asked != typed:  # the words as you typed them can be in a file name or a photo too
+                hits = self.index.search(typed, limit=limit) + hits
+            seen: set[int] = set()
+            for item, found in hits:
+                if item["id"] in seen or (only is not None and item["id"] not in only):
                     continue
+                seen.add(item["id"])
                 pub = self._public(item)
-                pub["snippet"] = snippet(self.index.text(item["id"]) or "", words)
+                pub["snippet"] = snippet(self.index.text(item["id"]) or "", found)
                 pub["why"] = "text"
                 text_hits.append(pub)
             shown = {h["id"] for h in text_hits}
-            people = [] if filters else face_data.people_named(self.index, query)
+            people = [] if filters else (face_data.people_named(self.index, query)
+                                         or (face_data.people_named(self.index, typed) if asked != typed else []))
             # A name you gave someone: show them, not photos that merely "look like"
             # the name (the picture model would guess at strangers).
             matches, maybe = (self.pictures.search(self.index, query, only=only)
@@ -1123,6 +1215,8 @@ def make_handler(app: ReviewApp, port_ref: dict, control=None):
                         q, find.Filters.from_query(query), read=(query.get("read") or [""])[0] == "1")})
                 if rest == "api/filters":
                     return self._json(200, app.filter_options())
+                if rest == "api/places":
+                    return self._json(200, {"places": find_places((query.get("q") or [""])[0][:80])})
                 if rest == "api/trips":
                     return self._json(200, app.trips())
                 if rest == "api/trip":
@@ -1219,7 +1313,8 @@ def make_handler(app: ReviewApp, port_ref: dict, control=None):
                         return self._json(200, aidetect.answer(*aidetect.check(data, aidetect.shared())))
                     except (UnidentifiedImageError, Image.DecompressionBombError):
                         return self._error(400, "LocalSort can't open this as a picture.")
-                length = min(int(self.headers.get("Content-Length") or 0), 4_000_000)
+                length = min(int(self.headers.get("Content-Length") or 0),
+                             24_000_000 if rest == "api/app/book" else 4_000_000)  # a book brings its captions as pictures
                 body = json.loads(self.rfile.read(length) or b"{}")
                 if not isinstance(body, dict):
                     return self._error(400, "bad request")
@@ -1311,6 +1406,12 @@ def make_handler(app: ReviewApp, port_ref: dict, control=None):
                         return self._error(400, "bad edit")
                     item, before = app.edit(int(parts[2]), wanted)
                     return self._json(200, {"image": item, "before": before, "summary": app.summary()})
+                # api/images/<id>/faces: where they are, to hide them
+                if (len(parts) == 4 and parts[:2] == ["api", "images"] and parts[2].isdigit()
+                        and parts[3] == "faces"):
+                    return self._json(200, {"faces": app.find_faces(int(parts[2]))})
+                if rest == "api/when-where":
+                    return self._json(200, app.when_where(body))
                 # api/trips {what, trips, name?, photos?} | {undo}
                 if rest == "api/trips":
                     return self._json(200, app.change_trip(body))
