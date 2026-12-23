@@ -12,6 +12,11 @@ class AppState {
   summary = $state<Summary | null>(null);
   /** Bumped after any change, so open views reload their photos. */
   version = $state(0);
+  /** Bumped while a sort fills the library. Only counts, Home and empty lists follow
+   *  it: photos you're looking at keep still, and catch up when the sort ends. */
+  filling = $state(0);
+  /** A sort is running; it reports its own progress. */
+  sorting = false;
   toast = $state<{ text: string; error: boolean; undo: boolean } | null>(null);
   /** The full-window viewer is open: lists behind it wait before reloading. */
   viewing = $state(false);
@@ -57,11 +62,18 @@ class AppState {
     this.version++;
   }
 
+  /** A sort got further. */
+  async filled() {
+    await this.refresh();
+    this.filling++;
+  }
+
   /** Show photos sorted in the background, and notice when the locked folder closes itself. */
   async checkForNew() {
-    if (document.hidden || !this.summary) return;
+    if (document.hidden || !this.summary || this.sorting) return;
     try {
       const s = await api<Summary>("api/summary");
+      if (this.sorting) return; // it started while we asked
       const total = s.total + s.trash.count;
       const added = this.knownTotal === null ? 0 : total - this.knownTotal;
       const closed = this.summary.locked.open && !s.locked.open;

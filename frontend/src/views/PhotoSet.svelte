@@ -62,6 +62,14 @@
       loading = false;
     }).catch((e) => { app.fail(e); loading = false; });
   });
+  // An empty list fills as soon as a sort finds something for it.
+  $effect(() => {
+    void app.filling;
+    untrack(() => {
+      if (photos.length || loading || open) return;
+      load().then((p) => { if (!photos.length && !open) photos = arrange(p); }).catch(() => {});
+    });
+  });
   $effect(() => { void chosen.order; untrack(() => { photos = arrange(photos); }); });
 
   /** Split by month or year, but only when that gives decent-sized groups. */

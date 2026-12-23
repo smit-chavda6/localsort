@@ -50,6 +50,7 @@
   }
   let viewing = $state(false);
   $effect(() => { void app.version; if (!viewing) void load(); });
+  $effect(() => { void app.filling; untrack(() => { if (!all.length && !loading) void load(); }); });
   $effect(() => () => { clearTimeout(again); cancelAnimationFrame(flight); });
   $effect(() => { WorldMap.load().then((m) => (map = m)).catch((e) => app.fail(e)); });
 

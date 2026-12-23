@@ -65,7 +65,7 @@
     if (v.kind !== "folder" || !app.summary || unsure) return [];
     const main = mainOf(v.name);
     return Object.entries(app.summary.counts).filter(([n]) => n.startsWith(main + "/"))
-      .map(([name, c]) => ({ name, sub: name.slice(main.length + 1), n: c.total })).sort((a, b) => b.n - a.n);
+      .map(([name, c]) => ({ name, sub: name.slice(main.length + 1), n: c.total })).sort((a, b) => a.sub.localeCompare(b.sub));
   });
 
   async function emptyTrash() {
@@ -168,7 +168,9 @@
 
 <style>
   .shell { display: grid; grid-template-columns: 264px minmax(0, 1fr); height: 100vh; }
-  main { min-width: 0; height: 100vh; overflow-y: auto; background: var(--sheet); outline: none; }
+  /* Room for the scrollbar is always kept. Otherwise it can come and go for ever where
+     photos are sized to fit: bar, smaller photos, no bar, bigger photos, bar... */
+  main { min-width: 0; height: 100vh; overflow-y: auto; scrollbar-gutter: stable; background: var(--sheet); outline: none; }
   .page { padding: var(--s4) var(--s6) var(--s7); }
   .back { gap: var(--s1); margin-bottom: var(--s3); }
   .tools { margin-bottom: var(--s4); }

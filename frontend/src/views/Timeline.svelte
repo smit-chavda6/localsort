@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { tick } from "svelte";
+  import { tick, untrack } from "svelte";
   import Head from "../components/Head.svelte";
   import Icon from "../components/Icon.svelte";
   import { plural, thumb } from "../lib/api";
@@ -31,6 +31,7 @@
     }
   }
   $effect(() => { void app.version; void load(); });
+  $effect(() => { void app.filling; untrack(() => { if (!all.length && !loading) void load(); }); });
   $effect(() => () => clearTimeout(again));
 
   const undated = $derived(all.filter((p) => !p.at));

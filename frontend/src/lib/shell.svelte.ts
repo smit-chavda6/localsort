@@ -98,13 +98,14 @@ class Shell {
     const before = this.state?.job;
     this.state = s;
     const job = s.job;
+    app.sorting = job?.state === "running" && job.kind === "sort";
     if (job && job.state !== "running" && this.seenJob !== job.id) {
       this.seenJob = job.id;
       this.finished(job);
     } else if (job?.state === "running" && before?.state === "running" && job.kind === "sort"
                && job.done !== before.done && Date.now() - this.filledIn > 2500) {
       this.filledIn = Date.now();
-      void app.changed().catch(() => {}); // let long sorts fill in as they go
+      void app.filled().catch(() => {}); // let long sorts fill in as they go
     }
   }
 

@@ -12,9 +12,23 @@
   let folders = $state<LibraryFolder[] | null>(null);
   $effect(() => {
     void app.version;
-    api<{ folders: LibraryFolder[] }>("api/library").then((r) => (folders = r.folders)).catch((e) => app.fail(e));
+    void app.filling;
+    api<{ folders: LibraryFolder[] }>("api/library").then((r) => (folders = steady(folders, r.folders))).catch((e) => app.fail(e));
     api<QuickGroups>("api/quick").then((r) => (quick = r)).catch(() => {});
   });
+  /** Folders keep their place and pictures while you're here; new ones join at the end. */
+  function steady(old: LibraryFolder[] | null, now: LibraryFolder[]): LibraryFolder[] {
+    if (!old?.length) return now;
+    const by = new Map(now.map((f) => [f.name, f]));
+    const kept = old.flatMap((o) => {
+      const f = by.get(o.name);
+      by.delete(o.name);
+      if (!f) return [];
+      const same = o.covers.length === f.covers.length && o.total <= f.total;
+      return [same ? { ...f, covers: o.covers } : f];
+    });
+    return [...kept, ...by.values()];
+  }
   /** Look-alikes that can be confirmed a group at a time. */
   let quick = $state<QuickGroups | null>(null);
   const s = $derived(app.summary);
