@@ -24,7 +24,7 @@ from PIL import Image
 
 from .categories import SENSITIVE_CATEGORIES
 from .model import EMBED_MODEL, main_of
-from .learning import ExampleBank, Habits, apply_examples, apply_habits, to_blob
+from .learning import ExampleBank, Habits, Lessons, apply_examples, apply_habits, to_blob
 from .places import date_taken, position
 from .quality import analyze
 
@@ -80,6 +80,8 @@ class SortOptions:
     ocr: bool = True  # read text from Documents, Screenshots and unsure photos
     ocr_all: bool = False  # read text from every photo (slower)
     lock_sensitive: bool = False  # encrypt photos sorted into Documents straight away
+    learn: bool = True  # let the photos you checked correct the sorter (learning.Lessons)
+    together: bool = True  # settle unsure photos by the ones taken around the same time
     new_folders: bool = True  # create a folder for photos that fit none (e.g. Nature/Snow)
 
 
@@ -200,9 +202,21 @@ class Index:
             ("ai_score", "REAL"),  # v0.17: how much it looks AI-made; local only
             ("ai_mark", "TEXT"),  # what the file itself says about AI
             ("ai_model", "TEXT"),  # which detector looked; NULL = not checked
+            ("together", "INTEGER DEFAULT 0"),  # v0.18: filed with photos taken around it
         ):
             if col not in have:
                 self.db.execute(f"ALTER TABLE images ADD COLUMN {col} {decl}")
+        # A photo can be listed in more folders than the one its file is in (v0.18).
+        # origin: auto (another folder fits too) | you | no (you took it out).
+        self.db.execute(
+            "CREATE TABLE IF NOT EXISTS also (image_id INTEGER, category TEXT, origin TEXT,"
+            " PRIMARY KEY (image_id, category))"
+        )
+        self.auto_also = True  # show the automatic ones (a setting)
+        if self.db.execute("PRAGMA user_version").fetchone()[0] < 18:
+            for (image_id,) in self.db.execute(f"SELECT id FROM images WHERE {LIVE}").fetchall():
+                self.suggest_second(image_id)
+            self.db.execute("PRAGMA user_version = 18")
         # Files a watch folder has already handled (so it needn't re-read them).
         self.db.execute(
             "CREATE TABLE IF NOT EXISTS watch_seen (path TEXT PRIMARY KEY, size INTEGER,"
@@ -275,38 +289,93 @@ class Index:
                 *(at or (None, None)), dated,
             ),
         )
+        self.forget_also(cur.lastrowid)  # a deleted photo's number can be used again
+        self.suggest_second(cur.lastrowid)
         return cur.lastrowid
+
+    # --- a photo in two folders ----------------------------------------------
+    def _also_sql(self) -> str:
+        return "a.origin IN ('you', 'auto')" if self.auto_also else "a.origin = 'you'"
+
+    def forget_also(self, image_id: int) -> None:
+        self.db.execute("DELETE FROM also WHERE image_id=?", (image_id,))
+
+    def suggest_second(self, image_id: int) -> None:
+        """Work out again which other folder fits this photo too, if any. Photos you
+        moved, or that follow one you sorted, only go where you said."""
+        from .company import second_folder
+
+        self.db.execute("DELETE FROM also WHERE image_id=? AND origin='auto'", (image_id,))
+        row = self.db.execute("SELECT category, scores, corrected_from, learned FROM images"
+                              " WHERE id=?", (image_id,)).fetchone()
+        if row is None:
+            return
+        second = None if row[2] or row[3] else second_folder(json.loads(row[1] or "{}"), row[0])
+        if second:
+            self.db.execute("INSERT OR IGNORE INTO also VALUES (?,?,'auto')", (image_id, second))
+
+    def set_also(self, image_id: int, category: str, on: bool, undo: bool = False) -> None:
+        """You add a photo to another folder, or take it out again. Undoing that gives
+        back a folder LocalSort had suggested as a suggestion."""
+        from .company import second_folder
+
+        item = self.get(image_id)
+        if item is None:
+            raise KeyError(image_id)
+        if on and category == item["category"]:
+            raise ValueError("The photo is already in this folder.")
+        self.db.execute("INSERT OR REPLACE INTO also VALUES (?,?,?)",
+                        (image_id, category, "you" if on else "no"))
+        if undo:
+            if not on:  # it wasn't listed there before
+                self.db.execute("DELETE FROM also WHERE image_id=? AND category=?", (image_id, category))
+            elif second_folder(item["scores"], item["category"]) == category:
+                self.db.execute("UPDATE also SET origin='auto' WHERE image_id=? AND category=?",
+                                (image_id, category))
+        self.db.commit()
 
     # --- review screen ------------------------------------------------------
     COLUMNS = (
         "id, dest, category, confidence, scores, taken, reviewed, corrected_from, learned,"
         " sensitive, embedding IS NOT NULL, sharpness, width, height, size, blur_ok, action,"
         " trashed_from, sha256, ocr_done, ocr_text IS NOT NULL AND ocr_text != '', filed_by_text,"
-        " no_text, ai_score, ai_mark, ai_model"
+        " no_text, ai_score, ai_mark, ai_model, together,"
+        " (SELECT group_concat(a.origin || ':' || a.category, char(10)) FROM also a"
+        " WHERE a.image_id=images.id AND a.origin<>'no' AND a.category<>images.category)"
     )
 
     def _row(self, row) -> dict:
         keys = ("id", "dest", "category", "confidence", "scores", "taken", "reviewed",
                 "corrected_from", "learned", "sensitive", "has_embedding", "sharpness",
                 "width", "height", "size", "blur_ok", "action", "trashed_from", "sha256",
-                "ocr_done", "has_text", "filed_by_text", "no_text", "ai_score", "ai_mark", "ai_model")
+                "ocr_done", "has_text", "filed_by_text", "no_text", "ai_score", "ai_mark", "ai_model",
+                "together", "also")
         d = dict(zip(keys, row))
         d["scores"] = json.loads(d["scores"] or "{}")
         for k in ("reviewed", "learned", "sensitive", "has_embedding", "blur_ok", "ocr_done",
-                  "has_text", "filed_by_text", "no_text"):
+                  "has_text", "filed_by_text", "no_text", "together"):
             d[k] = bool(d[k])
+        also = [x.partition(":")[::2] for x in (d["also"] or "").split("\n") if x]
+        d["also"] = sorted(c for origin, c in also if origin == "you" or self.auto_also)
         return d
 
     def list_images(self, category: str | None = None, unreviewed_only: bool = False,
-                    max_confidence: float | None = None) -> list[dict]:
+                    max_confidence: float | None = None, also: bool = False) -> list[dict]:
+        """`also`: with photos that are only listed in this folder (see set_also)."""
         q = f"SELECT {self.COLUMNS} FROM images WHERE {LIVE}"
         args: list = []
-        if category and "/" not in category:  # a main folder: with its subfolders
-            q += " AND (category=? OR substr(category, 1, ?)=?)"
-            args += [category, len(category) + 1, category + "/"]
-        elif category:
-            q += " AND category=?"
-            args.append(category)
+        if category:
+            test, targs = "{0}=?", [category]
+            if "/" not in category:  # a main folder: with its subfolders
+                test = "({0}=? OR substr({0}, 1, ?)=?)"
+                targs = [category, len(category) + 1, category + "/"]
+            where = test.format("category")
+            args += targs
+            if also:
+                where += (f" OR id IN (SELECT a.image_id FROM also a WHERE {self._also_sql()}"
+                          f" AND {test.format('a.category')})")
+                args += targs
+            q += f" AND ({where})"
         if unreviewed_only:
             q += " AND reviewed=0"
         if max_confidence is not None:
@@ -330,6 +399,25 @@ class Index:
             out[cat] = {"total": total, "unreviewed": todo or 0}
         return out
 
+    def also_counts(self) -> dict[str, int]:
+        """{folder: photos listed there whose file is in another folder}."""
+        return dict(self.db.execute(
+            "SELECT a.category, COUNT(*) FROM also a JOIN images i ON i.id=a.image_id"
+            f" WHERE {self._also_sql()} AND i.action IN ('copied','moved')"
+            " AND a.category<>i.category GROUP BY a.category"))
+
+    def also_pairs(self) -> list[tuple[int, str]]:
+        return self.db.execute(
+            "SELECT a.image_id, a.category FROM also a JOIN images i ON i.id=a.image_id"
+            f" WHERE {self._also_sql()} AND a.category<>i.category").fetchall()
+
+    def before(self, item: dict) -> dict:
+        """What undo_review needs to put a photo back after sorting it again."""
+        auto = self.db.execute("SELECT category FROM also WHERE image_id=? AND origin='auto'", (item["id"],))
+        return {"id": item["id"], "category": item["category"], "reviewed": item["reviewed"],
+                "corrected_from": item["corrected_from"], "together": item["together"],
+                "suggested": [c for (c,) in auto]}
+
     def set_embedding(self, image_id: int, embedding) -> None:
         from .model import EMBED_MODEL
 
@@ -347,6 +435,22 @@ class Index:
             (EMBED_MODEL, REVIEW_FOLDER),
         ).fetchall()
         return ExampleBank.from_rows(rows)
+
+    def lessons(self, classifier) -> Lessons | None:
+        """What your checked photos teach the sorter; None while there are too few."""
+        from .model import EMBED_MODEL
+
+        rows = self.db.execute(
+            "SELECT embedding, category FROM images WHERE reviewed=1 AND embedding IS NOT NULL"
+            f" AND embed_model=? AND category != ? AND {LIVE} ORDER BY id DESC",
+            (EMBED_MODEL, REVIEW_FOLDER)).fetchall()
+        own = {n for (n,) in self.db.execute("SELECT name FROM folders WHERE origin='yours'")}
+        # Learning takes a moment, and a watched folder is sorted again and again.
+        key = hash((tuple(rows), frozenset(own), tuple(classifier.names)))
+        known = getattr(classifier, "known_lessons", None)
+        if known is None or known[0] != key:
+            known = classifier.known_lessons = (key, Lessons.learn(classifier, rows, own))
+        return known[1]
 
     def habits(self) -> Habits | None:
         """Folders you keep moving photos between."""
@@ -531,6 +635,9 @@ def sort_images(
     if can_discover(classifier):
         # Folders this library already has beyond the built-in list.
         classifier.add_folders(library_folders)
+        classifier.lessons = None
+        if opts.learn and examples is not None:
+            classifier.lessons = existing_index.lessons(classifier)
         if opts.new_folders:
             discoverer = Discoverer(classifier)
     from .ocr import (
@@ -663,6 +770,16 @@ def sort_images(
             run.results.append(r)
             if progress:
                 progress(r)
+    if index and opts.together:
+        from .company import file_together
+
+        by_path = {str(r.dest): r for r in run.results if r.category == REVIEW_FOLDER and r.dest}
+        rows = {i: d for i, d in index.db.execute(
+            "SELECT id, dest FROM images WHERE run_id=? AND category=?", (run.run_id, REVIEW_FOLDER))}
+        for m in file_together(dest, index, opts.min_confidence, run.run_id):
+            r = by_path.get(rows[m["id"]])
+            if r:
+                r.category, r.dest, r.confidence = m["to"], Path(m["path"]), opts.min_confidence
     return run
 
 
@@ -752,6 +869,7 @@ def recheck_text_categories(dest: Path, index: Index, min_confidence: float = 0.
                 " WHERE id=?",
                 (new_cat, str(new_path), alt[1], int(is_sensitive(new_cat)),
                  item["id"]))
+            index.suggest_second(item["id"])
             change["path"] = str(new_path)
         changes.append(change)
     index.commit()
@@ -780,6 +898,7 @@ def refile_unchecked(dest: Path, index: Index, classifier, opts: SortOptions,
     discoverer = None
     if can_discover(classifier):
         classifier.add_folders(index.folders())
+        classifier.lessons = index.lessons(classifier) if opts.learn else None
         if opts.new_folders:
             discoverer = Discoverer(classifier)
     for n, (image_id, blob) in enumerate(rows, 1):
@@ -801,6 +920,7 @@ def refile_unchecked(dest: Path, index: Index, classifier, opts: SortOptions,
         if (new == item["category"] or confidence < opts.min_confidence
                 or main_of(new) in OCR_CATEGORIES or is_sensitive(new)):
             continue
+        before = index.before(item)
         try:
             path = _move_to_category(dest, item, new)
         except OSError:
@@ -808,12 +928,16 @@ def refile_unchecked(dest: Path, index: Index, classifier, opts: SortOptions,
         if idea and classifier.add_folders({idea: discoverer.descriptions(idea)}):
             index.add_folder(idea, discoverer.descriptions(idea), "new")
         index.db.execute(
-            "UPDATE images SET category=?, dest=?, confidence=?, scores=?, learned=?, sensitive=0"
+            "UPDATE images SET category=?, dest=?, confidence=?, scores=?, learned=?, sensitive=0, together=0"
             " WHERE id=?", (new, str(path), confidence, json.dumps(pred.scores),
                             int(pred.learned), image_id))
+        index.suggest_second(image_id)
         index.commit()  # the file has moved, so the index must say so right away
-        moved.append({"id": image_id, "category": item["category"], "to": new,
-                      "reviewed": False, "corrected_from": item["corrected_from"]})
+        moved.append({**before, "to": new})
+    if opts.together and not should_stop():
+        from .company import file_together
+
+        moved += file_together(dest, index, opts.min_confidence)
     return moved
 
 
@@ -841,13 +965,17 @@ def review_image(dest: Path, index: Index, image_id: int, category: str | None =
         " ELSE corrected_from END WHERE id=?",
         (new_cat, str(new_path), int(is_sensitive(new_cat)), new_cat, image_id),
     )
+    if new_cat != item["category"]:
+        index.suggest_second(image_id)
     index.commit()
     return index.get(image_id)
 
 
 def undo_review(dest: Path, index: Index, image_id: int, category: str, reviewed: bool,
-                corrected_from: str | None) -> dict:
-    """Put a photo back in `category` with its earlier review state (for Undo)."""
+                corrected_from: str | None, together: bool | None = None,
+                suggested: list[str] | None = None) -> dict:
+    """Put a photo back in `category` with its earlier review state (for Undo).
+    `together` and `suggested` come from Index.before; None works them out again."""
     dest = dest.resolve()
     item = index.get(image_id)
     if item is None:
@@ -863,6 +991,13 @@ def undo_review(dest: Path, index: Index, image_id: int, category: str, reviewed
         (category, str(new_path), int(reviewed), corrected_from,
          int(is_sensitive(category)), image_id),
     )
+    if together is not None:
+        index.db.execute("UPDATE images SET together=? WHERE id=?", (int(together), image_id))
+    index.suggest_second(image_id)
+    if suggested is not None:
+        index.db.execute("DELETE FROM also WHERE image_id=? AND origin='auto'", (image_id,))
+        index.db.executemany("INSERT OR IGNORE INTO also VALUES (?,?,'auto')",
+                             [(image_id, c) for c in suggested])
     index.commit()
     return index.get(image_id)
 
@@ -927,6 +1062,7 @@ def empty_trash(dest: Path) -> int:
             p.unlink()
             n += 1
         index.db.execute("UPDATE images SET action='deleted' WHERE id=?", (item["id"],))
+        index.forget_also(item["id"])
         from .faces import forget_image
 
         forget_image(index.db, item["id"])
@@ -1042,13 +1178,14 @@ def lock_image(dest: Path, index: Index, image_id: int, vault) -> dict:
         " taken=NULL, scores='{}', ocr_text=NULL, ocr_norm=NULL, ocr_done=1,"
         " embedding=NULL, corrected_from=NULL, sharpness=NULL, width=NULL, height=NULL,"
         " size=NULL, trashed_from=NULL, learned=0, filed_by_text=0, no_text=0,"
-        " lat=NULL, lon=NULL, dated=NULL, ai_score=NULL, ai_mark=NULL, ai_model=NULL WHERE id=?",
+        " lat=NULL, lon=NULL, dated=NULL, ai_score=NULL, ai_mark=NULL, ai_model=NULL, together=0 WHERE id=?",
         (str(target), image_id),
     )
     if source:
         index.db.execute("DELETE FROM watch_seen WHERE path IN (?, ?)",
                          (source, path_key(source)))
     index.db.execute("DELETE FROM not_duplicates WHERE a=? OR b=?", (image_id, image_id))
+    index.forget_also(image_id)
     from .faces import forget_image
 
     forget_image(index.db, image_id)  # face data is biometric: never kept for locked photos
@@ -1120,6 +1257,7 @@ def undo_last(dest: Path) -> tuple[int, int]:
         else:
             continue
         index.db.execute("DELETE FROM images WHERE id=?", (row_id,))
+        index.forget_also(row_id)
         restored += 1
         _remove_empty_parents(dpath.parent, dest)  # now-empty year/category folders
     index.db.execute("UPDATE runs SET undone=1 WHERE run_id=?", (run_id,))

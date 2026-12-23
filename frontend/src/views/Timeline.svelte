@@ -4,7 +4,7 @@
   import Icon from "../components/Icon.svelte";
   import { plural, thumb } from "../lib/api";
   import { colorOf } from "../lib/colors";
-  import { cover, loadMoments, monthName, monthShort, placeName, placesIn, type Moment } from "../lib/moments";
+  import { covers, loadMoments, monthName, monthShort, placeName, placesIn, type Moment } from "../lib/moments";
   import { app } from "../lib/state.svelte";
 
   // Every year is a sheet of twelve months, like a wall calendar. Empty months keep
@@ -45,7 +45,7 @@
     }
     return [...by].sort((a, b) => b[0].localeCompare(a[0])).map(([year, months]) => ({
       year, n: months.reduce((s, m) => s + m.length, 0),
-      months: months.map((photos, m) => ({ key: `${year}-${String(m + 1).padStart(2, "0")}`, m, photos, face: cover(photos),
+      months: months.map((photos, m) => ({ key: `${year}-${String(m + 1).padStart(2, "0")}`, m, photos, faces: covers(photos),
         where: placesIn(photos).slice(0, 2).map((x) => placeName(x.place)).join(", ") })),
     }));
   });
@@ -82,10 +82,10 @@
           <div class="months">
             {#each y.months as m (m.key)}
               {#if m.photos.length}
-                <button class="month" id="m{m.key}" style:--c={colorOf((m.face ?? m.photos[0]).main)} onclick={() => open(m)}
+                <button class="month" id="m{m.key}" style:--c={colorOf((m.faces[0] ?? m.photos[0]).main)} onclick={() => open(m)}
                         aria-label="{monthName(m.key)}: {plural(m.photos.length, 'photo')}{m.where ? `, ${m.where}` : ''}">
-                  <span class="pic">{#if m.face}<img src={thumb(m.face.id, 230)} alt="" loading="lazy" decoding="async" draggable="false" />
-                    {:else}<Icon name="folder" size={34} />{/if}</span>
+                  <span class={["pic", `n${m.faces.length}`]}>{#each m.faces as p (p.id)}<img src={thumb(p.id, m.faces.length === 1 ? 230 : 160)} alt="" loading="lazy" decoding="async" draggable="false" />
+                    {:else}<Icon name="folder" size={34} />{/each}</span>
                   <span class="cap"><b>{monthShort(m.m)}</b><span class="n">{m.photos.length}</span></span>
                   {#if m.where}<span class="where">{m.where}</span>{/if}
                 </button>
@@ -115,8 +115,13 @@
   h2 { display: flex; align-items: baseline; gap: var(--s3); margin: 0 0 var(--s3); font-size: var(--t-xxl); scroll-margin-top: calc(var(--bar-h) + var(--s3)); }
   h2 span { color: var(--dim); font-size: var(--t-md); font-weight: 400; letter-spacing: 0; }
   .months { display: grid; grid-template-columns: repeat(6, minmax(0, 1fr)); gap: var(--s4) var(--s3); }
-  .month { display: block; min-width: 0; padding: 0; border: 0; background: none; text-align: left; border-radius: 8px; }
+  .month { display: block; align-self: start; min-width: 0; padding: 0; border: 0; background: none; text-align: left; border-radius: 8px; }
   .pic { display: grid; place-items: center; aspect-ratio: 1; border-radius: 8px; overflow: hidden; background: var(--c); color: #fff; }
+  /* Several photos: a small group, not just one of them. */
+  .n2, .n3, .n4 { grid-template: 1fr 1fr / 1fr 1fr; gap: 2px; place-items: stretch; background: var(--ground); }
+  .n2 img { grid-row: span 2; }
+  .n3 img:first-child { grid-row: span 2; }
+  .pic img { min-width: 0; min-height: 0; }
   .pic img { display: block; width: 100%; height: 100%; object-fit: cover; }
   button.month:hover .pic img { filter: brightness(1.08); }
   button.month:hover b { text-decoration: underline; text-underline-offset: 3px; }

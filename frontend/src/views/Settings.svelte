@@ -65,7 +65,16 @@
         <span><b>Move</b> photos into the library, to save space</span></label>
       <label class="check"><input type="checkbox" checked={s.settings.new_folders} onchange={(e) => save({ new_folders: e.currentTarget.checked })} />
         <span>Make new folders for photos that fit none of the others</span></label>
-      <p>After an update that sorts better, or once you've corrected some photos, sort the rest again. Photos you checked, and documents and screenshots, stay where they are.</p>
+      <label class="check"><input type="checkbox" checked={s.settings.learn} onchange={(e) => save({ learn: e.currentTarget.checked })} />
+        <span>Learn from the photos I check
+          <br /><span class="muted small">Starts after 50 checked photos, or 3 in a folder you made. The more you check, the better it sorts yours.</span></span></label>
+      <label class="check"><input type="checkbox" checked={s.settings.together} onchange={(e) => save({ together: e.currentTarget.checked })} />
+        <span>Use photos taken around the same time
+          <br /><span class="muted small">An unsure photo goes with the ones taken within an hour of it, if most of those are in one folder.</span></span></label>
+      <label class="check"><input type="checkbox" checked={s.settings.two_folders} onchange={async (e) => { await save({ two_folders: e.currentTarget.checked }); await app.changed(); }} />
+        <span>Show a photo in two folders when both fit
+          <br /><span class="muted small">A bridge over a river shows in Bridges and in Water. The file is only saved once.</span></span></label>
+      <p class="then">After an update that sorts better, or once you've corrected some photos, sort the rest again. Photos you checked, and documents and screenshots, stay where they are.</p>
       <button class="btn quiet" disabled={shell.busy || !s.library} onclick={() => run("refile")}>Sort unchecked photos again</button>
     </div>
   </section>
@@ -131,6 +140,7 @@
   section { display: grid; grid-template-columns: 180px minmax(0, 1fr); gap: var(--s2) var(--s5); padding: var(--s5) 0; border-top: 1px solid var(--line); }
   h2 { margin: 0; font-size: var(--t-lg); }
   p { margin: 0 0 var(--s3); max-width: 64ch; }
+  .then { margin-top: var(--s4); }
   .path { width: fit-content; max-width: 100%; padding: var(--s2) var(--s3); border-radius: 8px; background: var(--sunk); overflow-wrap: anywhere; }
   .line { display: flex; flex-wrap: wrap; gap: var(--s2); margin-top: var(--s3); }
   .segments { display: flex; width: fit-content; padding: 4px; border-radius: 10px; background: var(--sunk); }

@@ -46,6 +46,19 @@ export function cover(list: Moment[]): Moment | null {
   return open[Math.floor(open.length / 2)] ?? null;
 }
 
+/** Up to `most` photos that show what a group holds: spread over its days, in order. */
+export function covers(list: Moment[], most = 4): Moment[] {
+  const open = list.filter((m) => !m.hidden);
+  const days = new Map<string, Moment[]>();
+  for (const m of open) (days.get(m.at.slice(0, 10)) ?? days.set(m.at.slice(0, 10), []).get(m.at.slice(0, 10))!).push(m);
+  // One from the middle of each day; if there are few days, more from the fullest ones.
+  const spread = (from: Moment[], n: number) => (from.length <= n ? from
+    : Array.from({ length: n }, (_, i) => from[Math.floor(((i + 0.5) * from.length) / n)]));
+  const picked = new Set(spread([...days.values()].map((d) => d[d.length >> 1]), most));
+  for (const m of spread(open.filter((x) => !picked.has(x)), most - picked.size)) picked.add(m);
+  return open.filter((m) => picked.has(m)).slice(0, most);
+}
+
 /** The places in these photos, most photos first. */
 export function placesIn(list: Moment[]): { place: Place; photos: Moment[] }[] {
   const by = new Map<Place, Moment[]>();

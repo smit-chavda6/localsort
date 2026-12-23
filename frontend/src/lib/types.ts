@@ -24,6 +24,10 @@ export interface Photo {
   has_text?: boolean;
   filed_by_text?: boolean;
   no_text?: boolean;
+  /** Filed with the photos taken around the same time. */
+  together?: boolean;
+  /** Other folders it's listed in. The file is only in `category`. */
+  also?: string[];
   locked?: boolean;
   snippet?: { before: string; match: string; after: string } | null;
   why?: "text" | "looks" | "maybe";
@@ -40,6 +44,8 @@ export interface Person { id: number; name: string | null; photos: number; cover
 export interface Summary {
   dest: string;
   counts: Record<string, { total: number; unreviewed: number }>;
+  /** Photos in each main folder, each counted once. */
+  mains: Record<string, number>;
   categories: string[];
   /** Folders LocalSort created for photos that fit none of the others. */
   new_folders: string[];

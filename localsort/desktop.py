@@ -34,6 +34,9 @@ DEFAULT_SETTINGS = {
     "library": None,       # where the sorted library goes
     "move": False,         # copy (default) or move photos into the library
     "new_folders": True,   # create folders for photos that fit none
+    "learn": True,         # let the photos you checked correct the sorter
+    "two_folders": True,   # list a photo in a second folder that fits nearly as well
+    "together": True,      # settle unsure photos by those taken around the same time
     "faces": False,        # group faces (opt-in)
     "watch": True,         # sort new photos as they arrive while the app is open
     "theme": "system",     # system | light | dark
@@ -273,9 +276,16 @@ class Shell:
         old = self.app
         self.app = ReviewApp(lib, list(DEFAULT_CATEGORIES), clip.image if clip else None,
                              clip=clip)
+        self._apply_two_folders()
         if old is not None and old.dest != lib:
             self._classifier = None  # library folders differ per library
         self.restart_watching()
+
+    def _apply_two_folders(self) -> None:
+        app = self.app
+        if app is not None:
+            with app.lock:
+                app.index.auto_also = bool(self.settings["two_folders"])
 
     def _changed(self) -> None:
         """Photos were added or removed behind the review screen's back."""
@@ -296,6 +306,7 @@ class Shell:
         from .organizer import SortOptions
 
         return SortOptions(move=bool(self.settings["move"]),
+                           learn=bool(self.settings["learn"]), together=bool(self.settings["together"]),
                            new_folders=bool(self.settings["new_folders"]))
 
     def _face_engine(self):
@@ -406,10 +417,12 @@ class Shell:
         with self._sort_lock:
             w = Watcher(sources, self.app.dest, classifier, self._options(), settle=0.0, log=lambda m: None)
             stop = lambda: job.stopping  # noqa: E731
-            w.scan_once(progress, found, stop)
+            results = w.scan_once(progress, found, stop)
             if w._pending and not job.stopping:  # photos still arriving: one more look
                 time.sleep(1.5)
-                w.scan_once(progress, found, stop)
+                results += w.scan_once(progress, found, stop)
+        # Some unsure photos found their place with the ones taken around them.
+        counts["unsure"] = sum(r.category == "_Review" for r in results if r.action in ("copied", "moved"))
         engine = None if job.stopping else self._face_engine()
         if engine is not None:
             from .faces import scan
@@ -628,7 +641,7 @@ class Shell:
 
     def do_settings(self, body: dict) -> dict:
         s = dict(self.settings)
-        for key in ("move", "new_folders", "faces", "watch"):
+        for key in ("move", "new_folders", "learn", "two_folders", "together", "faces", "watch"):
             if key in body:
                 s[key] = bool(body[key])
         if body.get("theme") in ("system", "light", "dark"):
@@ -641,6 +654,7 @@ class Shell:
             s["sources"] = [str(p) for p in sources]
         self.settings = s
         write_settings(s)
+        self._apply_two_folders()
         if {"sources", "watch", "faces"} & set(body):
             self.watch_paused = False
             self.restart_watching()

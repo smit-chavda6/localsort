@@ -125,8 +125,9 @@ def select(index, folders: list[str] | None = None, year: int | None = None,
     if folders:
         # A main folder ("Travel") includes its subfolders ("Travel/Beaches").
         wanted = {f.lower() for f in folders}
-        items = [i for i in items if i["category"].lower() in wanted
-                 or i["category"].split("/")[0].lower() in wanted]
+        # Photos that are only listed in a folder count too.
+        items = [i for i in items if any(
+            c.lower() in wanted or c.split("/")[0].lower() in wanted for c in (i["category"], *i["also"]))]
     if year:
         items = [i for i in items if (i["taken"] or "").startswith(f"{year:04d}")]
     if person_id is not None:

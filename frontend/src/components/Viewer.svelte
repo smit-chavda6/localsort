@@ -11,6 +11,7 @@
   import { bytes, pct, plural, takenDate, thumb } from "../lib/api";
   import * as act from "../lib/actions";
   import { colorOf } from "../lib/colors";
+  import { mainOf, subOf } from "../lib/folders";
   import { shell } from "../lib/shell.svelte";
   import { app } from "../lib/state.svelte";
   import type { Photo } from "../lib/types";
@@ -60,12 +61,25 @@
       out.unshift({ category: photo.category, score: null });
       names.add(photo.category);
     }
+    // The folder you used last comes right after the best three.
+    const last = app.recent[0];
+    if (last && !out.slice(0, TOP).some((c) => c.category === last)) {
+      const at = out.findIndex((c) => c.category === last);
+      out.splice(TOP, 0, at < 0 ? { category: last, score: null } : out.splice(at, 1)[0]);
+      names.add(last);
+    }
     for (const r of app.recent) {
       if (out.length >= 9) break;
       if (!names.has(r)) { out.push({ category: r, score: null }); names.add(r); }
     }
     return out.slice(0, 9);
   });
+
+  /** The best three are big buttons; the rest wait behind "More folders". */
+  let more = $state(false);
+  const TOP = 3;
+  const few = $derived(app.recent[0] && choices[TOP]?.category === app.recent[0] ? TOP + 1 : TOP);
+  const shown = $derived(more ? choices : choices.slice(0, few));
 
   /** Only the photos near this one are on the strip, so huge folders stay quick. */
   const from = $derived(Math.max(0, index - 30));
@@ -130,6 +144,22 @@
     const name = await app.pickFolder("Move this photo to", unsure ? null : photo?.category);
     if (name) fileTo(name);
   }
+  /** Change the photo in place, without moving on to the next one. */
+  async function alsoIn(category: string, on: boolean) {
+    if (busy || !photo) return;
+    busy = true;
+    const id = photo.id;
+    try {
+      const got = await act.also(photo, category, on);
+      const at = photos.findIndex((p) => p.id === id);
+      if (at >= 0) photos[at] = { ...photos[at], ...got };
+    } catch (e) { app.fail(e); }
+    busy = false;
+  }
+  async function addAlso() {
+    const name = await app.pickFolder("Also show this photo in", photo?.category);
+    if (name && name !== photo?.category) await alsoIn(name, true);
+  }
   const run = (fn: (p: Photo) => Promise<Photo | void>) => { const p = photo; if (p) decide(() => fn(p)); };
   const toTrash = () => run(act.trash);
 
@@ -163,7 +193,7 @@
     else if (k === "z") app.undo();
     else if (k === "t" && photo.has_text) app.textPhoto = photo;
     else if (k === "?") app.keysOpen = true;
-    else if (files && /^[1-9]$/.test(k)) { const c = choices[Number(k) - 1]; if (c) fileTo(c.category); }
+    else if (files && /^[1-9]$/.test(k)) { const c = shown[Number(k) - 1]; if (c) fileTo(c.category); }
     else if (files && enter) fileTo(null);
     else if (files && k === "m") other();
     else if ((files || mode === "blurry") && (k === "x" || k === "Delete")) toTrash();
@@ -239,6 +269,8 @@
       <p class="note">It looked like a document but has no text, so it went to {act.label(photo.category)}.</p>
     {:else if photo.learned && !photo.reviewed}
       <p class="note">Filed like a similar photo you sorted before.</p>
+    {:else if photo.together && !photo.reviewed && !unsure}
+      <p class="note">Filed with the photos taken around the same time.</p>
     {:else if photo.corrected_from && photo.reviewed}
       <p class="note">You moved this here from {act.label(photo.corrected_from)}.</p>
     {/if}
@@ -256,22 +288,39 @@
       <div class="choose">
         <h3>{unsure ? "Where does this one go?" : photo.reviewed ? "Checked. In this folder:" : "Is this the right folder?"}</h3>
         <ul>
-          {#each choices as c, i (c.category)}
+          {#each shown as c, i (c.category)}
             {const here = $derived(c.category === photo.category)}
             <li>
-              <button class={["choice", { here }]} style:--c={colorOf(c.category)} disabled={busy} data-to={c.category}
+              <button class={["choice", { here, top: i < TOP }]} style:--c={colorOf(c.category)} disabled={busy} data-to={c.category}
                       onclick={() => fileTo(here ? null : c.category)}
                       aria-label="{here ? 'Keep in' : 'Move to'} {act.label(c.category)}{c.score === null ? '' : `, ${pct(c.score)} sure`}">
                 <span class="key">{i + 1}</span>
-                <span class="name">{act.label(c.category)}</span>
+                <span class="name">{#if i < TOP && subOf(c.category)}<small>{mainOf(c.category)}</small>{subOf(c.category)}{:else}{act.label(c.category)}{/if}</span>
                 <span class="sure">{c.score === null ? (here ? "" : "recent") : pct(c.score)}</span>
                 <span class="level" style:width={pct(c.score ?? 0)}></span>
               </button>
             </li>
           {/each}
         </ul>
-        <button class="btn quiet wide" onclick={other} disabled={busy}><Icon name="folder" size={18} /> Another folder… <kbd>M</kbd></button>
+        <div class="rest">
+          {#if choices.length > few}
+            <button class="btn quiet" aria-expanded={more} onclick={() => (more = !more)}>{more ? "Fewer folders" : `${choices.length - few} more`}</button>
+          {/if}
+          <button class="btn quiet" onclick={other} disabled={busy}><Icon name="folder" size={18} /> Another folder… <kbd>M</kbd></button>
+        </div>
       </div>
+      {#if !unsure}
+        <div class="also">
+          {#if photo.also?.length}
+            <span>Also shown in</span>
+            {#each photo.also as c (c)}
+              <button class="chip" style:--c={colorOf(c)} disabled={busy} onclick={() => alsoIn(c, false)}
+                      aria-label="Stop showing in {act.label(c)}" title="Stop showing in {act.label(c)}"><i></i>{act.label(c)}<Icon name="close" size={14} /></button>
+            {/each}
+          {/if}
+          <button class="btn link small" onclick={addAlso} disabled={busy}>{photo.also?.length ? "Add another" : "Also show it in another folder"}</button>
+        </div>
+      {/if}
       <div class="actions">
         {#if !unsure}
           <button class="btn filed main" data-main style:--c={colorOf(photo.category)} onclick={() => fileTo(null)} disabled={busy}>
@@ -361,7 +410,16 @@
   .choice.here { box-shadow: inset 0 0 0 2px var(--c); }
   .choice.here .name { font-weight: 700; }
   .choice:disabled { cursor: default; }
-  .wide { width: 100%; }
+  .choice.top { min-height: 60px; }
+  .choice.top .key { width: 44px; font-size: var(--t-lg); }
+  .choice.top .name { font-size: var(--t-lg); font-weight: 600; }
+  .choice.top small { display: block; color: var(--dim); font-size: var(--t-sm); font-weight: 400; }
+  .rest { display: flex; gap: var(--s2); }
+  .rest .btn { flex: 1 1 auto; padding-inline: var(--s3); }
+  .also { display: flex; flex-wrap: wrap; align-items: center; gap: var(--s2); margin-top: calc(-1 * var(--s2)); font-size: var(--t-sm); color: var(--dim); }
+  .chip { display: inline-flex; align-items: center; gap: 6px; min-height: 30px; padding: 0 var(--s2); border: 1px solid var(--line); border-radius: 6px; background: none; color: var(--ink); }
+  .chip:hover:not(:disabled) { background: var(--press); }
+  .chip i { width: 12px; height: 12px; border-radius: 3px; background: var(--c); }
   .actions { display: flex; flex-wrap: wrap; gap: var(--s2); }
   .actions .btn { flex: 1 1 auto; }
   .main { flex-basis: 100% !important; min-height: 48px; min-width: 0; white-space: normal; }

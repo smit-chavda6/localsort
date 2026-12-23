@@ -7,10 +7,10 @@ import release from "../data/release.json";
 const get = (file: string) => `${release.repo}/releases/latest/download/${file}`;
 const tour = [
   { id: "home", tab: "Sort into folders", text: "Point LocalSort at your photos. It files them into 13 main folders with about 60 subfolders, and makes a new folder when a photo fits none of them.", alt: "LocalSort's home screen: photos in folders such as Nature, Art, Animals and Travel" },
-  { id: "view", tab: "Fix its mistakes", text: "It shows how sure it is and what else it considered. Move a photo and LocalSort learns from it. Photos it can't place wait for you in Unsure.", alt: "A photo of a cat in a box, with the suggested folders beside it" },
+  { id: "view", tab: "Fix its mistakes", text: "The three best folders are one click away. The more photos you check, the better it learns your own folders. Photos it can't place wait for you in Unsure.", alt: "A photo of a cat in a box, with the suggested folders beside it" },
   { id: "search", tab: "Search by words", text: "Type what's in the picture. No tags needed. It also finds text inside photos, such as a shop name on a receipt.", alt: "Search results for: a cat in a box" },
   { id: "map", tab: "See where", text: "Photos that store a location appear on a map that works offline. It shows the nearest town, not the street.", alt: "A world map with groups of photos" },
-  { id: "time", tab: "See when", text: "Go back through your photos year by year and month by month.", alt: "A timeline with a photo for each month" },
+  { id: "time", tab: "See when", text: "Go back through your photos year by year, with a few from each month.", alt: "A timeline with a group of photos for each month" },
   { id: "dups", tab: "Clear out copies", text: "It finds copies, near-identical shots and blurry photos. Nothing is removed until you say so, and you can take it back.", alt: "Two near-identical photos, with one marked to keep" },
 ];
 const about = "LocalSort sorts your photos into folders on your own computer. No account, no uploads. Free for Windows and Linux.";

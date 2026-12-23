@@ -109,7 +109,7 @@
     }, 60);
   }
   /** After moving a photo from here: is it still part of this list? */
-  const stays = (p: Photo) => !folder || p.category === folder || (!folder.includes("/") && mainOf(p.category) === folder);
+  const stays = (p: Photo) => !folder || [p.category, ...(p.also ?? [])].some((c) => c === folder || (!folder.includes("/") && mainOf(c) === folder));
 
   // ---- many at once
   let size = $state(220);

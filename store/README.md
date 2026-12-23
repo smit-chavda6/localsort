@@ -43,7 +43,8 @@ It needs Microsoft Edge WebView2, which is already part of Windows 11 and most W
 WHAT IT DOES
 - Files photos into 13 main folders with about 60 subfolders, and makes a new folder when a photo fits none of them.
 - Shows how sure it is. Photos it can't place wait for you in Unsure.
-- Learns when you move a photo to another folder.
+- Offers the three best folders for every photo, and learns your own folders from the ones you check.
+- Shows a photo in two folders when both fit, without a second copy.
 - Finds photos by words, such as "a cat in a box", and by the text inside them.
 - Shows your photos on an offline map and a timeline.
 - Finds copies, near-identical shots and blurry photos. Nothing is removed until you say so.

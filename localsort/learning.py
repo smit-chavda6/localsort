@@ -112,6 +112,75 @@ class Habits:
         return new
 
 
+class Lessons:
+    """What the photos you checked teach about your own folders.
+
+    A small correction to every folder's score, pulled towards zero, so it only
+    speaks up where your photos disagree with the sorter. Measured on 646 photos it
+    had never seen: after 100 checked photos it put 15 more right and 9 wrong, after
+    300 it was 22 and 10 (78% right became 81%), after 646 it was 33 and 11 (84%).
+    With 30 it helped as often as it hurt, so it waits for LEAST. A folder you made
+    yourself starts sooner: 3 to 6 photos were enough to find most others like them."""
+
+    LEAST = 50      # checked photos before it speaks up about the usual folders
+    LEAST_OWN = 3   # photos in a folder you made
+    STRENGTH = 3.0  # how hard it's pulled back to zero
+    MOST = 1500     # newest checked photos used; keeps starting a sort quick
+    STEPS = 80
+
+    def __init__(self, names: list[str], centre: np.ndarray, photos: np.ndarray, weights: np.ndarray):
+        self.names, self.centre = names, centre
+        self.shift = photos.T @ weights  # one direction per folder
+
+    @classmethod
+    def learn(cls, classifier, rows, own: set[str] = frozenset()) -> "Lessons | None":
+        """rows: (embedding_bytes, folder) of checked photos, newest first.
+        `own`: folders you made. The classifier must already know every folder."""
+        from .model import LOGIT_SCALE, known_tuning
+
+        at = {n: i for i, n in enumerate(classifier.names)}
+        rows = [(b, c) for b, c in rows if c in at][:cls.MOST]
+        mine = {c for c in own if sum(x == c for _, x in rows) >= cls.LEAST_OWN}
+        if len(rows) < cls.LEAST and not mine:
+            return None
+        emb = np.stack([np.frombuffer(b, dtype=np.float32) for b, _ in rows])
+        tuning = known_tuning()
+        centre = tuning[0] if tuning and len(tuning[0]) == emb.shape[1] else emb.mean(axis=0)
+        photos = (emb - centre).astype(np.float32)
+        base = classifier.folder_similarities(emb)
+        want = np.zeros_like(base)
+        want[np.arange(len(rows)), [at[c] for _, c in rows]] = 1
+        alike = photos @ photos.T
+        top = np.ones(len(rows), dtype=np.float32)
+        for _ in range(30):  # the largest eigenvalue, which sets a safe step
+            top = alike @ top
+            top /= max(float(np.linalg.norm(top)), 1e-12)
+        step = 1 / (1.1 * float(top @ alike @ top) * LOGIT_SCALE / 2 + cls.STRENGTH)
+        weights = ahead = np.zeros_like(base)
+        for n in range(cls.STEPS):  # gradient descent with momentum
+            logits = LOGIT_SCALE * (base + alike @ ahead)
+            logits -= logits.max(axis=1, keepdims=True)
+            share = np.exp(logits)
+            share /= share.sum(axis=1, keepdims=True)
+            before, weights = weights, ahead - step * ((share - want) + cls.STRENGTH * ahead)
+            ahead = weights + n / (n + 3) * (weights - before)
+        if len(rows) < cls.LEAST:  # too few to correct the usual folders yet
+            weights[:, [i for n, i in at.items() if n not in mine]] = 0
+        return cls(list(classifier.names), centre, photos, weights)
+
+    def adjust(self, names: list[str], emb: np.ndarray, sims: np.ndarray) -> np.ndarray:
+        """Folder scores (photos x folders) with your lessons added."""
+        if emb.shape[1] != len(self.centre):
+            return sims
+        extra = (emb - self.centre) @ self.shift
+        at = {n: i for i, n in enumerate(self.names)}
+        out = sims.copy()
+        for i, n in enumerate(names):
+            if n in at:
+                out[:, i] += extra[:, at[n]]
+        return out
+
+
 def apply_habits(preds, habits: Habits | None):
     if habits is not None:
         for p in preds:

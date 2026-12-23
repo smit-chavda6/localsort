@@ -25,6 +25,17 @@ export async function file(photo: Photo, category: string | null): Promise<Photo
   return res.image;
 }
 
+/** List a photo in one more folder, or take it out again. The file stays where it is. */
+export async function also(photo: Photo, category: string, on: boolean): Promise<Photo> {
+  const res = await api<Result>(`api/images/${photo.id}/also`, { category, on });
+  app.summary = res.summary;
+  app.notify(on ? `Also shown in ${label(category)}` : `No longer shown in ${label(category)}`, {
+    undo: { label: on ? `also shown in ${label(category)}` : `taken out of ${label(category)}`,
+            run: async () => (await api<Result>(`api/images/${photo.id}/also`, { category, on: !on, undo: true })).image },
+  });
+  return res.image;
+}
+
 export async function trash(photo: Photo): Promise<Photo> {
   const res = await api<Result>(`api/images/${photo.id}/trash`, {});
   app.summary = res.summary;

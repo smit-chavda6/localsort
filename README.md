@@ -112,7 +112,9 @@ colour, and that colour follows it through the whole app.
   below to see one trip. There are no streets, and names are of the nearest
   town. Photos only appear if they say where they were taken; chat apps usually
   remove that, and so do screenshots and scans.
-- **Timeline**: every month at a glance; click one for its photos day by day.
+- **Timeline**: every month at a glance, with up to four of its photos; click one
+  for its photos day by day. Documents, screenshots, blurry and unsure photos are
+  counted but not shown there.
   Dates come from the photo, else from a file name like `IMG_20240312`, else
   from the file.
 - **Another folder…** (<kbd>M</kbd>): type a few letters to find a folder, or a
@@ -457,6 +459,36 @@ new photos that look clearly more like those than like the ones you left go ther
 too. This is cautious on purpose: in a simulation it caught 6% of such photos
 after two moves and 20% after three, and moved at most 1 in 100 others wrongly.
 
+**It learns your own folders** (Settings, "Learn from the photos I check"). Once
+you've checked 50 photos, they correct the score of every folder a little. A
+folder you made yourself starts after 3 photos. Measured on 646 photos it had
+never seen, with other photos checked first:
+
+| Photos checked | Right subfolder | Wrong | Unsure |
+|---|---|---|---|
+| none | 78% | 14% | 9% |
+| 100 | 80% | 13% | 8% |
+| 300 | 81% | 13% | 6% |
+| 646 | 84% | 11% | 6% |
+
+It isn't free of mistakes: after 300 photos it put 22 more right and 10 that were
+right before went wrong. For five made-up folders (such as one kind of dog, or
+teddy bears) it found 7 to 12 of 13 other photos after three examples, and 9 or 10
+of 10 after six, and put at most 3 of the 646 others there.
+
+**Photos taken around the same time** (Settings). An unsure photo goes with the
+photos taken within an hour of it, if at least three of them and at least half are
+in one folder, and that folder suits it a little too. In simulated outings where 6
+in 10 photos shared a subject, that settled 17% of the unsure photos, 92% of them
+in a right folder. Only times stored by the camera count.
+
+**A photo in two folders** (Settings, "Show a photo in two folders when both
+fit"). When a second folder scores 25% or more, the photo is listed there too: a
+bridge over a river is in Bridges and in Water. The file is saved once, in its main
+folder, so you'll see the second one in LocalSort and not in your file manager. In
+the test, about 1 photo in 10 got a second folder, and that one was right for about
+half of them. Open a photo to take it out, or to add it to any other folder.
+
 **Still private:** the page is served by LocalSort itself on `127.0.0.1`, so
 other devices on your network can't reach it. The link contains a random
 secret, so other programs and websites on your computer can't use it either.
@@ -670,7 +702,8 @@ and files photos like it there in later sorts.
    main folder only happens when the sorter was under 60% sure, and nothing is
    ever moved out of Documents or Screenshots this way.
 5. Your past corrections win over all of this.
-6. The date comes from the photo's EXIF data, or else its file name, or else the
+6. Photos still unsure are compared with those taken around the same time.
+7. The date comes from the photo's EXIF data, or else its file name, or else the
    file date; the file
    is copied (or moved) to `Main/Sub/Year/` and recorded in the local index.
 

@@ -29,7 +29,7 @@
   }
 </script>
 
-<h1>{#if total}{plural(total, "photo")} in {plural(real.length, "folder")}{:else}{folders ? "Your library is empty" : " "}{/if}</h1>
+<h1>{#if total}{plural(s?.total ?? total, "photo")} in {plural(real.length, "folder")}{:else}{folders ? "Your library is empty" : " "}{/if}</h1>
 
 {#if folders && total}
   <div class="band" role="group" aria-label="How your photos divide between folders">

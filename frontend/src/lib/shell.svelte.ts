@@ -33,6 +33,9 @@ export interface Settings {
   library: string | null;
   move: boolean;
   new_folders: boolean;
+  learn: boolean;
+  two_folders: boolean;
+  together: boolean;
   faces: boolean;
   watch: boolean;
   theme: "system" | "light" | "dark";

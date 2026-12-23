@@ -12,7 +12,7 @@
   const groups = $derived.by(() => {
     if (!s) return [];
     return groupFolders(Object.entries(s.counts).filter(([name]) => name !== s.review_folder))
-      .map((g) => ({ ...g, total: (g.own?.total ?? 0) + g.subs.reduce((n, x) => n + x.item.total, 0) }));
+      .map((g) => ({ ...g, total: s.mains[g.main] ?? 0 }));
   });
   const fresh = $derived(new Set(s?.new_folders ?? []));
   const unsure = $derived(s?.counts[s.review_folder]?.total ?? 0);

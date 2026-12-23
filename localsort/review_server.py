@@ -30,7 +30,7 @@ from PIL import Image, UnidentifiedImageError
 from .duplicates import DEFAULT_SIMILARITY, find_groups, reclaimable_bytes
 from .organizer import (
     REVIEW_FOLDER, Index, _is_within, is_sensitive, lock_image, locked_items, mark_sharp, restore_image,
-    review_image, trash_image, unlock_image,
+    review_image, safe_category_name, trash_image, unlock_image,
 )
 from .ocr import OCR_CATEGORIES, get_reader, snippet
 from .picture_search import PictureSearch
@@ -321,12 +321,17 @@ class ReviewApp:
             trashed = self.index.trashed()
             own = self.index.folders()
             new_folders = self.index.new_folders()
+            also = self.index.also_counts()
+            mains = self._main_totals(counts)
+        total = sum(c["total"] for c in counts.values())  # each photo once
+        for name, n in also.items():
+            counts.setdefault(name, {"total": 0, "unreviewed": 0})["total"] += n
         names = sorted((set(self.categories) | set(counts) | set(own)) - {REVIEW_FOLDER})
         todo = sum(c["unreviewed"] for c in counts.values())
-        total = sum(c["total"] for c in counts.values())
         return {
             "dest": str(self.dest),
             "counts": counts,
+            "mains": mains,
             "categories": names,
             "new_folders": sorted(new_folders),
             "review_folder": REVIEW_FOLDER,
@@ -342,6 +347,44 @@ class ReviewApp:
             "locked": self.vault_status(),
             "people": self._people_count(),
         }
+
+    def _main_totals(self, counts: dict) -> dict[str, int]:
+        """(Holding the lock.) Photos in each main folder, each counted once even
+        when it's listed in two of its subfolders."""
+        out: dict[str, int] = {}
+        for name, c in counts.items():
+            main = name.split("/", 1)[0]
+            out[main] = out.get(main, 0) + c["total"]
+        extra = set()
+        for image_id, name in self.index.also_pairs():
+            item = self.index.db.execute(
+                "SELECT category FROM images WHERE id=? AND action IN ('copied','moved')", (image_id,)).fetchone()
+            main = name.split("/", 1)[0]
+            if item and item[0].split("/", 1)[0] != main:
+                extra.add((image_id, main))
+        for _, main in extra:
+            out[main] = out.get(main, 0) + 1
+        return out
+
+    def also(self, image_id: int, category, on: bool, undo: bool = False) -> dict:
+        """List a photo in one more folder, or take it out of it. The file stays put."""
+        if not isinstance(category, str):
+            raise ValueError("category must be text")
+        name = safe_category_name(category)
+        with self.lock:
+            item = self.index.get(image_id)
+            if item is None:
+                raise KeyError(image_id)
+            if item["action"] not in ("copied", "moved"):
+                raise ValueError("This photo isn't in the library any more.")
+            if on and item["category"] == REVIEW_FOLDER:
+                raise ValueError("Choose its main folder first.")
+            self.index.set_also(image_id, name, on, undo)
+            if on and name not in self.categories and name not in self.index.folders():
+                self.index.add_folder(name, [name.split("/")[-1].lower()], "yours")
+                self.index.commit()
+            self._changed()
+            return self._public(self.index.get(image_id))
 
     # --- made with AI? ----------------------------------------------------------
     def ai_photos(self) -> dict:
@@ -382,6 +425,9 @@ class ReviewApp:
             rows = self.index.db.execute(
                 "SELECT id, category, confidence, reviewed, sharpness, blur_ok, width, height"
                 " FROM images WHERE action IN ('copied','moved')").fetchall()
+            also: dict[int, list[str]] = {}
+            for image_id, name in self.index.also_pairs():
+                also.setdefault(image_id, []).append(name)
         folders: dict[str, dict] = {}
         for image_id, cat, conf, reviewed, sharp, blur_ok, w, h in rows:
             main, _, sub = cat.partition("/")
@@ -391,6 +437,15 @@ class ReviewApp:
             f["unreviewed"] += not reviewed
             if sub:
                 f["subs"][sub] = f["subs"].get(sub, 0) + 1
+            listed = {main}
+            for name in also.get(image_id, ()):  # also listed in another folder
+                m2, _, s2 = name.partition("/")
+                g = folders.setdefault(m2, {"name": m2, "total": 0, "unreviewed": 0,
+                                            "subs": {}, "best": []})
+                g["total"] += m2 not in listed
+                listed.add(m2)
+                if s2:
+                    g["subs"][s2] = g["subs"].get(s2, 0) + 1
             if main == REVIEW_FOLDER or is_sensitive(main) or main in OCR_CATEGORIES:
                 continue
             if sharp is not None and sharp < self.blur_threshold and not blur_ok:
@@ -535,7 +590,7 @@ class ReviewApp:
             if view == "todo":
                 items = self.index.list_images(unreviewed_only=True)
             elif view == "category" and category:
-                items = self.index.list_images(category=category)
+                items = self.index.list_images(category=category, also=True)
             else:
                 items = self.index.list_images()
         return [self._public(i) for i in items]
@@ -633,6 +688,8 @@ class ReviewApp:
             "has_text": item.get("has_text", False),
             "filed_by_text": item.get("filed_by_text", False),
             "no_text": item.get("no_text", False),
+            "together": item.get("together", False),
+            "also": item.get("also", []),
             "ai": aidetect.of(item),
         }
 
@@ -731,9 +788,15 @@ class ReviewApp:
         corrected = before.get("corrected_from")
         if not isinstance(category, str) or (corrected is not None and not isinstance(corrected, str)):
             raise ValueError("bad undo request")
+        suggested, together = before.get("suggested"), before.get("together")
+        if suggested is not None:
+            if not isinstance(suggested, list) or not all(isinstance(c, str) for c in suggested):
+                raise ValueError("bad undo request")
+            suggested = [safe_category_name(c) for c in suggested]
         with self.lock:
             item = undo_review(self.dest, self.index, image_id, category,
-                               bool(before.get("reviewed")), corrected)
+                               bool(before.get("reviewed")), corrected,
+                               None if together is None else bool(together), suggested)
             self._changed()
         return self._public(item)
 
@@ -1028,6 +1091,12 @@ def make_handler(app: ReviewApp, port_ref: dict, control=None):
                 if (len(parts) == 4 and parts[:2] == ["api", "images"] and parts[2].isdigit()
                         and parts[3] == "undo"):
                     item = app.undo_review(int(parts[2]), body)
+                    return self._json(200, {"image": item, "summary": app.summary()})
+                # api/images/<id>/also {category, on}: list it in one more folder, or not
+                if (len(parts) == 4 and parts[:2] == ["api", "images"] and parts[2].isdigit()
+                        and parts[3] == "also"):
+                    item = app.also(int(parts[2]), body.get("category"), bool(body.get("on", True)),
+                                    bool(body.get("undo")))
                     return self._json(200, {"image": item, "summary": app.summary()})
                 # api/images/<id>/ai: does it look AI-made?
                 if (len(parts) == 4 and parts[:2] == ["api", "images"] and parts[2].isdigit()

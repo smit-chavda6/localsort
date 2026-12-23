@@ -231,6 +231,7 @@ class Classifier:
         from .taxonomy import phrases
 
         self.model = model or ImageModel(model_dir)
+        self.lessons = None  # learning.Lessons from the photos you checked, or None
         self.set_categories(categories, phrases)
 
     def set_categories(self, categories: dict[str, list[str]], phrases=None) -> None:
@@ -294,13 +295,14 @@ class Classifier:
         return self.classify_embeddings(emb)
 
     def classify_embeddings(self, emb: np.ndarray) -> list[Prediction]:
-        sims = self.folder_similarities(emb)
+        plain = self.folder_similarities(emb)
+        sims = self.lessons.adjust(self.names, emb, plain) if self.lessons else plain
         logits = LOGIT_SCALE * sims
         logits -= logits.max(axis=1, keepdims=True)
         probs = np.exp(logits)
         probs /= probs.sum(axis=1, keepdims=True)
         preds = []
-        for row, sim_row, vec in zip(probs, sims, emb):
+        for row, sim_row, plain_row, vec in zip(probs, sims, plain, emb):
             main_scores: dict[str, float] = {}
             for name, p in zip(self.names, row):
                 main_scores[main_of(name)] = main_scores.get(main_of(name), 0.0) + float(p)
@@ -311,7 +313,7 @@ class Classifier:
                 confidence=main_scores[main],
                 scores={n: float(p) for n, p in zip(self.names, row)},
                 embedding=vec,
-                best_similarity=float(sim_row.max()),
+                best_similarity=float(max(sim_row.max(), plain_row.max())),
                 main_scores=main_scores,
             ))
         return preds
