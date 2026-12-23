@@ -1,5 +1,5 @@
 {
-  "version": "0.18.0",
+  "version": "0.18.1",
   "repo": "https://github.com/smit-chavda6/localsort",
   "windows": { "file": "LocalSort-Setup.exe", "mb": 445 },
   "linux": { "file": "LocalSort-x86_64.AppImage", "mb": 655 }
