@@ -140,6 +140,14 @@ footer .lead { margin-top: 18px; }
 .small { align-self: end; color: #b9c2c8; font-size: 1rem; }
 .small p + p { margin-top: 12px; }
 
+html:has(.page) { background: var(--table); }
+.page { padding-block: clamp(18px, 3vw, 44px) 100px; }
+.page > * { max-width: 41rem; }
+.page h1 { max-width: none; margin-bottom: 24px; }
+.page h2 { margin: 44px 0 10px; font-size: 1.625rem; line-height: 1.2; letter-spacing: -0.02em; }
+.page p + p { margin-top: 14px; }
+.when { margin-top: 44px !important; color: var(--dim); }
+
 @media (max-width: 900px) {
   .intro, .two, .tour, .systems { grid-template-columns: minmax(0, 1fr); }
   [role=tablist] { flex-flow: row wrap; gap: 6px; }

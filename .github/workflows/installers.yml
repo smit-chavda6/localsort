@@ -103,6 +103,35 @@ jobs:
           Stop-Process -Id $app.Id -Force
       - uses: actions/upload-artifact@v4
         with: { name: windows-screenshot, path: shots/ }
+      - name: Make and test the Microsoft Store package
+        shell: pwsh
+        run: |
+          python packaging/windows/make_msix.py --test
+          if ($LASTEXITCODE -ne 0) { exit 1 }
+          ./packaging/windows/test_msix.ps1
+      - name: Microsoft's certification checks (report only)
+        continue-on-error: true
+        timeout-minutes: 12
+        shell: pwsh
+        run: |
+          $kit = "${env:ProgramFiles(x86)}\Windows Kits\10\App Certification Kit\appcert.exe"
+          & $kit reset
+          & $kit test -appxpackagepath "$PWD\dist\LocalSort-Test.msix" -reportoutputpath "$PWD\store-check\certification.xml"
+          [xml]$r = Get-Content store-check\certification.xml
+          Write-Host "Overall: $($r.REPORT.OVERALL_RESULT)"
+          $r.SelectNodes("//TEST") | ForEach-Object { "$($_.RESULT.InnerText)  $($_.NAME)" } | Write-Host
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with: { name: store-check, path: store-check/, if-no-files-found: ignore }
+      - name: The package to upload to the Store (once store.json is filled in)
+        shell: pwsh
+        run: |
+          if ((Get-Content packaging/windows/store.json | ConvertFrom-Json).publisher) {
+            python packaging/windows/make_msix.py
+            if ($LASTEXITCODE -ne 0) { exit 1 }
+          } else { Write-Host "No Store identity yet: skipped." }
+      - uses: actions/upload-artifact@v4
+        with: { name: store-package, path: dist/LocalSort-Store.msix, if-no-files-found: ignore, compression-level: 0 }
       - name: Make the installer
         shell: pwsh
         run: |
