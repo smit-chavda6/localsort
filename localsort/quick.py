@@ -16,7 +16,7 @@ import numpy as np
 
 from .organizer import REVIEW_FOLDER, Index
 
-ALIKE = 0.60  # how alike two photos must be to share a group (measured, see README)
+ALIKE = 0.60  # how alike two photos must be to share a group (measured, see docs/using-the-app.md)
 MOST = 12  # all of a group's photos must be big enough to judge at once
 FEWEST = 2
 WORTH_OFFERING = 0.04  # other folders scoring less than this for the group are just noise

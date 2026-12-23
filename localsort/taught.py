@@ -10,7 +10,7 @@ It's careful, because the simple way made things worse. Feeding 8 personal folde
 but pulled in 25% of all others, and photos sorted right fell from 75% to 61%. So a
 photo only goes to your folder when it's clearly more like your photos than like
 ordinary ones (data/ordinary.npz) and than those in your other folders. See
-tests/test_taught.py for the rule and README.md for what it measured.
+tests/test_v20.py for the rule and docs/using-the-app.md for what it measured.
 """
 
 from __future__ import annotations
