@@ -32,8 +32,17 @@ const about = "LocalSort sorts your photos into folders on your own computer. No
     <meta property="og:url" content={Astro.site} />
     <meta property="og:image" content={new URL("/card.jpg", Astro.site)} />
     <meta name="twitter:card" content="summary_large_image" />
+    <script is:inline src="/loader.js"></script>
   </head>
   <body>
+    <div class="loader" role="status">
+      <div class="drop" aria-hidden="true">
+        <i class="back" />
+        {["2073", "2139", "2042"].map((id) => <img src={`/photos/${id}.webp`} alt="" width="400" height="300" />)}
+        <i class="front" />
+      </div>
+      <p>Putting the photos in order</p>
+    </div>
     <a class="skip" href="#main">Skip to the content</a>
     <header class="bar wrap">
       <a class="brand" href="/"><img src="/logo.svg" alt="" width="38" height="36" />LocalSort</a>
@@ -189,9 +198,10 @@ const about = "LocalSort sorts your photos into folders on your own computer. No
           <h2>Made by Smit Chavda</h2>
           <p class="lead">Found a problem, or missing something? Get in touch.</p>
           <p class="contact">
-            {CONTACT_EMAIL && <><a href={"mailto:" + CONTACT_EMAIL}>{CONTACT_EMAIL}</a><br /></>}
-            <a href="https://github.com/smit-chavda6">github.com/smit-chavda6</a>
+            {CONTACT_EMAIL && <button class="btn light" id="email" data-to={btoa(CONTACT_EMAIL)} hidden>Email me</button>}
+            <a class="btn line" href="https://github.com/smit-chavda6">See my GitHub</a>
           </p>
+          <p id="emailed" class="emailed" role="status"></p>
         </div>
         <div class="small">
           <p>The photos on this page are from <a href="https://google.github.io/docci/">DOCCI</a> by Yasumasa Onoe and others, used under <a href="https://creativecommons.org/licenses/by/4.0/">CC BY 4.0</a>. They're cropped and made smaller. Dates and places in the screenshots are made up.</p>

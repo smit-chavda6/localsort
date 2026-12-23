@@ -33,5 +33,18 @@ tabs.forEach((t, i) => {
   });
 });
 
+// The address isn't written on the page: the button opens the visitor's email app, and copies the address for those without one.
+const email = document.querySelector<HTMLButtonElement>("#email");
+if (email) {
+  email.hidden = false;
+  email.addEventListener("click", async () => {
+    const to = atob(email.dataset.to!);
+    const say = document.querySelector<HTMLElement>("#emailed")!;
+    const copied = await navigator.clipboard.writeText(to).then(() => true, () => false);
+    say.textContent = copied ? "Opening your email app. The address is copied too, so you can paste it anywhere." : "Opening your email app.";
+    location.href = "mailto:" + to;
+  });
+}
+
 // Offer the visitor's own system first.
 if (/Linux/.test(navigator.platform) && matchMedia("(pointer: fine)").matches) document.documentElement.classList.add("linux");
