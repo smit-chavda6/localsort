@@ -39,6 +39,10 @@ New releases are automatic: raise `version` in `pyproject.toml` and push to
 as release `v<version>`. How they're built: `.github/workflows/installers.yml`
 (PyInstaller, Inno Setup on Windows, appimagetool on Linux).
 
+The file names end with the version, like `LocalSort-Setup-0.21.2.exe`. The website and
+the README link to exact files, so once a release is out, run
+`python packaging/after_release.py <version> <Windows MB> <Linux MB>` and push.
+
 A test build without a release is in the artifacts of an **Actions → Installers** run.
 Each download has a `.sha256` file to check it.
 

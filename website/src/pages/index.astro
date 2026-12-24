@@ -5,7 +5,7 @@ import Bar from "../parts/Bar.astro";
 import pile from "../data/pile.json";
 import release from "../data/release.json";
 
-const get = (file: string) => `${release.repo}/releases/latest/download/${file}`;
+import { get } from "../data/download";
 const tour = [
   { id: "home", tab: "Sort into folders", text: "Point LocalSort at your photos. It files them into 13 main folders with about 60 subfolders, and makes a new folder when a photo fits none of them.", alt: "LocalSort's home screen: photos in folders such as Nature, Art, Animals and Travel" },
   { id: "view", tab: "Fix its mistakes", text: "The three best folders are one click away. The more photos you check, the better it learns your own folders. Photos it can't place wait for you in Unsure.", alt: "A photo of a cat in a box, with the suggested folders beside it" },

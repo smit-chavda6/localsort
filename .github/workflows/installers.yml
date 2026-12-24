@@ -1,5 +1,5 @@
-# Builds the installers: LocalSort-Setup.exe (Windows) and
-# LocalSort-x86_64.AppImage (Linux). Both include the AI model that sorts, so
+# Builds the installers: LocalSort-Setup-<version>.exe (Windows) and
+# LocalSort-x86_64-<version>.AppImage (Linux). Both include the AI model that sorts, so
 # the app works without the internet. Each is tested before upload.
 #
 # Runs when the app or its packaging changes on main, from the Actions tab
@@ -67,14 +67,16 @@ jobs:
       - name: Test the AppImage
         env: { APPIMAGE_EXTRACT_AND_RUN: "1" }
         run: |
-          ./dist/LocalSort-x86_64.AppImage privacy-check
-          sha256sum dist/LocalSort-x86_64.AppImage | tee dist/LocalSort-x86_64.AppImage.sha256
+          cd dist
+          file="$(ls LocalSort-x86_64-*.AppImage)"
+          "./$file" privacy-check
+          sha256sum "$file" | tee "$file.sha256"
       - uses: actions/upload-artifact@v4
         with:
           name: LocalSort-Linux
           path: |
-            dist/LocalSort-x86_64.AppImage
-            dist/LocalSort-x86_64.AppImage.sha256
+            dist/LocalSort-x86_64-*.AppImage
+            dist/LocalSort-x86_64-*.AppImage.sha256
           compression-level: 0
 
   windows:
@@ -151,12 +153,13 @@ jobs:
           if (-not (Test-Path $iscc)) { choco install innosetup -y --no-progress | Out-Null }
           & $iscc /Qp "/DAppVersion=$version" packaging\windows\LocalSort.iss
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-          (Get-FileHash dist\LocalSort-Setup.exe -Algorithm SHA256).Hash.ToLower() + "  LocalSort-Setup.exe" |
-            Tee-Object dist\LocalSort-Setup.exe.sha256
+          $file = "LocalSort-Setup-$version.exe"
+          (Get-FileHash "dist\$file" -Algorithm SHA256).Hash.ToLower() + "  $file" |
+            Tee-Object "dist\$file.sha256"
       - name: Test the installer (silent install, run, uninstall)
         shell: pwsh
         run: |
-          Start-Process dist\LocalSort-Setup.exe -ArgumentList "/VERYSILENT","/SUPPRESSMSGBOXES","/NORESTART","/CURRENTUSER" -Wait
+          Start-Process (Get-Item dist\LocalSort-Setup-*.exe).FullName -ArgumentList "/VERYSILENT","/SUPPRESSMSGBOXES","/NORESTART","/CURRENTUSER" -Wait
           $app = "$env:LOCALAPPDATA\Programs\LocalSort"
           if (-not (Test-Path "$app\LocalSort.exe")) { throw "LocalSort.exe was not installed" }
           & "$app\localsort-cli.exe" privacy-check
@@ -166,8 +169,8 @@ jobs:
         with:
           name: LocalSort-Windows
           path: |
-            dist/LocalSort-Setup.exe
-            dist/LocalSort-Setup.exe.sha256
+            dist/LocalSort-Setup-*.exe
+            dist/LocalSort-Setup-*.exe.sha256
           compression-level: 0
 
   release:
@@ -190,6 +193,7 @@ jobs:
             tag="v$(python3 -c "import tomllib; print(tomllib.load(open('pyproject.toml','rb'))['project']['version'])")"
           fi
           echo "tag=$tag" >> "$GITHUB_OUTPUT"
+          echo "number=${tag#v}" >> "$GITHUB_OUTPUT"
           # A tag someone pushed may already have an (empty) release: fill it in.
           # On main, an existing release means this version is already out.
           if [ "${GITHUB_REF_TYPE}" != "tag" ] && gh release view "$tag" >/dev/null 2>&1; then
@@ -207,10 +211,10 @@ jobs:
           name: LocalSort ${{ steps.version.outputs.tag }}
           files: out/*
           body: |
-            **Windows 10/11:** download `LocalSort-Setup.exe`, open it, and follow the steps.
+            **Windows 10/11:** download `LocalSort-Setup-${{ steps.version.outputs.number }}.exe`, open it, and follow the steps.
             It installs for your user only (no admin rights needed).
 
-            **Linux:** download `LocalSort-x86_64.AppImage`, make it executable
+            **Linux:** download `LocalSort-x86_64-${{ steps.version.outputs.number }}.AppImage`, make it executable
             (right-click → Properties → Allow executing as a program, or `chmod +x`), and double-click it.
 
             Both sort your photos without the internet. Face grouping (39 MB) and the AI-picture

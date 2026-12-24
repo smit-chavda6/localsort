@@ -1,7 +1,7 @@
 ---
 import Page from "../parts/Page.astro";
 import release from "../data/release.json";
-const get = (file: string) => `${release.repo}/releases/latest/download/${file}`;
+import { get } from "../data/download";
 ---
 <Page title="Install and start LocalSort: help with pictures" about="Install LocalSort on Windows or Linux step by step, get past the “Windows protected your PC” message, and sort your first photos." path="/help">
   <main class="wrap page help" id="main">
@@ -14,13 +14,13 @@ const get = (file: string) => `${release.repo}/releases/latest/download/${file}`
       <li>
         <div>
           <h3>Download the installer</h3>
-          <p>Get <a href={get(release.windows.file)}>LocalSort-Setup.exe</a> ({release.windows.mb} MB). Then open it from your Downloads folder.</p>
+          <p>Get <a href={get(release.windows.file)}>{release.windows.file}</a> ({release.windows.mb} MB). Then open it from your Downloads folder.</p>
           <p>Edge may say the file isn't commonly downloaded. Point at that message, choose the three dots, then <b>Keep</b>. It may ask once more: choose <b>Show more</b>, then <b>Keep anyway</b>.</p>
         </div>
         <figure>
           <div class="os plainwin" aria-hidden="true">
             <p class="cap">Downloads</p>
-            <div class="file"><i></i><span><b>LocalSort-Setup.exe</b> isn't commonly downloaded.</span><em class="ring">···</em></div>
+            <div class="file"><i></i><span><b>{release.windows.file}</b> isn't commonly downloaded.</span><em class="ring">···</em></div>
             <div class="menu"><span>Delete</span><span class="on">Keep</span><span>Report this file as safe</span></div>
           </div>
           <figcaption>Drawing of the Edge message</figcaption>
@@ -43,7 +43,7 @@ const get = (file: string) => `${release.repo}/releases/latest/download/${file}`
             </div>
             <div class="os sky">
               <b>Windows protected your PC</b>
-              <p>App: LocalSort-Setup.exe<br />Publisher: Unknown publisher</p>
+              <p>App: {release.windows.file}<br />Publisher: Unknown publisher</p>
               <p class="end"><span class="ring">Run anyway</span><span>Don't run</span></p>
             </div>
           </div>

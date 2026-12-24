@@ -4,8 +4,8 @@
 
 LocalSort looks at each photo and files it: beaches with beaches, receipts with receipts. The AI runs on your computer, so it works without the internet. Free, for Windows and Linux.
 
-<a href="https://github.com/smit-chavda6/localsort/releases/latest/download/LocalSort-Setup.exe"><img src="docs/images/windows.svg" alt="Download for Windows" height="50"></a>&nbsp;
-<a href="https://github.com/smit-chavda6/localsort/releases/latest/download/LocalSort-x86_64.AppImage"><img src="docs/images/linux.svg" alt="Download for Linux" height="50"></a>
+<a href="https://github.com/smit-chavda6/localsort/releases/download/v0.21.1/LocalSort-Setup.exe"><img src="docs/images/windows.svg" alt="Download for Windows" height="50"></a>&nbsp;
+<a href="https://github.com/smit-chavda6/localsort/releases/download/v0.21.1/LocalSort-x86_64.AppImage"><img src="docs/images/linux.svg" alt="Download for Linux" height="50"></a>
 
 [Website](https://localsort.vercel.app) &nbsp; [Install help with pictures](https://localsort.vercel.app/help) &nbsp; [What's new](https://localsort.vercel.app/new)
 
@@ -58,7 +58,7 @@ Your own photos may do better or worse. One key fixes a photo, and LocalSort lea
 
 ## Install
 
-**Windows 10 and 11:** open `LocalSort-Setup.exe`. If Windows says it protected your PC, choose **More info**, then **Run anyway**: the installer isn't signed yet. [See it in pictures](https://localsort.vercel.app/help#blue)
+**Windows 10 and 11:** open the installer you downloaded, `LocalSort-Setup-<version>.exe`. If Windows says it protected your PC, choose **More info**, then **Run anyway**: the installer isn't signed yet. [See it in pictures](https://localsort.vercel.app/help#blue)
 
 **Linux:** allow the AppImage to run as a program in its properties, then double-click it.
 

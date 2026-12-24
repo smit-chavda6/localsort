@@ -1,8 +1,11 @@
 #!/bin/sh
-# Wrap dist/LocalSort (from PyInstaller) into dist/LocalSort-x86_64.AppImage.
+# Wrap dist/LocalSort (from PyInstaller) into
+# dist/LocalSort-x86_64-<version>.AppImage.
 set -eu
 ROOT="$(cd "$(dirname "$0")/../.." && pwd)"
 DIST="${1:-$ROOT/dist}"
+VERSION="$(sed -n 's/^version = "\(.*\)"/\1/p' "$ROOT/pyproject.toml")"
+OUT="$DIST/LocalSort-x86_64-$VERSION.AppImage"
 TOOL="${APPIMAGETOOL:-$ROOT/packaging/build/appimagetool}"
 APPDIR="$ROOT/packaging/build/AppDir"
 rm -rf "$APPDIR"
@@ -18,5 +21,5 @@ if [ ! -x "$TOOL" ]; then
   chmod +x "$TOOL"
 fi
 # Extract-and-run: works without FUSE (e.g. on build servers).
-APPIMAGE_EXTRACT_AND_RUN=1 ARCH=x86_64 "$TOOL" --comp zstd "$APPDIR" "$DIST/LocalSort-x86_64.AppImage"
-echo "Built $DIST/LocalSort-x86_64.AppImage"
+APPIMAGE_EXTRACT_AND_RUN=1 ARCH=x86_64 "$TOOL" --comp zstd "$APPDIR" "$OUT"
+echo "Built $OUT"
