@@ -187,9 +187,12 @@
 
 <style>
   .shell { display: grid; grid-template-columns: 264px minmax(0, 1fr); height: 100vh; }
+  /* The window never scrolls, only the sidebar and the page do. They're positioned so that
+     hidden labels inside them scroll along, and don't stretch the window. */
+  .shell { position: relative; overflow: clip; }
   /* Room for the scrollbar is always kept. Otherwise it can come and go for ever where
      photos are sized to fit: bar, smaller photos, no bar, bigger photos, bar... */
-  main { min-width: 0; height: 100vh; overflow-y: auto; scrollbar-gutter: stable; background: var(--sheet); outline: none; }
+  main { position: relative; min-width: 0; height: 100vh; overflow-y: auto; scrollbar-gutter: stable; background: var(--sheet); outline: none; }
   .page { padding: var(--s4) var(--s6) var(--s7); }
   .tools { margin-bottom: var(--s4); }
   .subs { display: flex; flex-wrap: wrap; gap: 6px; margin: calc(-1 * var(--s2)) 0 var(--s4); }

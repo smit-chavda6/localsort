@@ -136,7 +136,7 @@
 </nav>
 
 <style>
-  .side { display: flex; flex-direction: column; height: 100vh; padding: var(--s4) var(--s3) var(--s3); overflow-y: auto; scrollbar-width: thin; }
+  .side { position: relative; display: flex; flex-direction: column; height: 100vh; padding: var(--s4) var(--s3) var(--s3); overflow-y: auto; scrollbar-width: thin; }
   .brand { display: flex; align-items: center; gap: var(--s3); margin: 0 0 var(--s4); padding: var(--s1) var(--s2); border: 0; border-radius: 8px;
            background: none; font-size: 1.375rem; font-weight: 700; letter-spacing: -0.02em; }
   .brand .a { fill: #2b7a39; } .brand .b { fill: #0b70b0; } .brand .c { fill: #c2385a; }

@@ -1,4 +1,7 @@
 [
+  { "version": "0.21.1", "date": "2026-12-24", "title": "Scrolling fixed", "items": [
+    ["No more empty space", "The whole window could scroll past its end when many folders were open. Now only the page and the sidebar scroll."]
+  ] },
   { "version": "0.21.0", "date": "2026-12-24", "title": "A Back button", "items": [
     ["Back", "Return to the screen before, at the same place in the list. Alt+← and the mouse's back button work too."],
     ["Quick check keeps its place", "Look at something else and carry on with the same group. You can also return to a group you skipped."]
