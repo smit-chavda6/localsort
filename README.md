@@ -4,8 +4,8 @@
 
 LocalSort looks at each photo and files it: beaches with beaches, receipts with receipts. The AI runs on your computer, so it works without the internet. Free, for Windows and Linux.
 
-<a href="https://github.com/smit-chavda6/localsort/releases/download/v0.21.1/LocalSort-Setup.exe"><img src="docs/images/windows.svg" alt="Download for Windows" height="50"></a>&nbsp;
-<a href="https://github.com/smit-chavda6/localsort/releases/download/v0.21.1/LocalSort-x86_64.AppImage"><img src="docs/images/linux.svg" alt="Download for Linux" height="50"></a>
+<a href="https://github.com/smit-chavda6/localsort/releases/download/v0.21.2/LocalSort-Setup-0.21.2.exe"><img src="docs/images/windows.svg" alt="Download for Windows" height="50"></a>&nbsp;
+<a href="https://github.com/smit-chavda6/localsort/releases/download/v0.21.2/LocalSort-x86_64-0.21.2.AppImage"><img src="docs/images/linux.svg" alt="Download for Linux" height="50"></a>
 
 [Website](https://localsort.vercel.app) &nbsp; [Install help with pictures](https://localsort.vercel.app/help) &nbsp; [What's new](https://localsort.vercel.app/new)
 

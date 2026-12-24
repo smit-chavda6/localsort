@@ -1,6 +1,6 @@
 {
-  "version": "0.21.1",
+  "version": "0.21.2",
   "repo": "https://github.com/smit-chavda6/localsort",
-  "windows": { "file": "LocalSort-Setup.exe", "mb": 259 },
-  "linux": { "file": "LocalSort-x86_64.AppImage", "mb": 469 }
+  "windows": { "file": "LocalSort-Setup-0.21.2.exe", "mb": 259 },
+  "linux": { "file": "LocalSort-x86_64-0.21.2.AppImage", "mb": 469 }
 }
