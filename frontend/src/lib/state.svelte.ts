@@ -7,6 +7,10 @@ import type { Photo, Summary, View } from "./types";
 /** `run` may give back the photo as it is again, so an open viewer can show it. */
 interface UndoStep { label: string; run: () => Promise<Photo | void> }
 
+/** What a screen notes about itself, to look the same when you come back to it. */
+export interface Kept { shown?: number; picked?: number[]; trip?: string; photo?: number; passed?: number[]; out?: number[] }
+interface Step { view: View; top: number; kept: Kept }
+
 /** Everything the whole screen shares: where you are, the library summary,
  *  the notice at the bottom, and what Undo would put back. */
 class AppState {
@@ -46,10 +50,64 @@ class AppState {
   private toastTimer: ReturnType<typeof setTimeout> | undefined;
   private knownTotal: number | null = null;
 
+  /** The screens you came through, the last one at the end. */
+  past = $state.raw<Step[]>([]);
+  /** What the open screen keeps. A screen takes hold of it when it opens. */
+  kept: Kept = {};
+  private returning = 0;
+
+  /** Open a screen, and remember this one for Back. */
   go(view: View) {
+    if (JSON.stringify(view) !== JSON.stringify(this.view)) {
+      const top = document.getElementById("main")?.scrollTop ?? 0;
+      this.past = [...this.past, { view: $state.snapshot(this.view) as View, top, kept: this.kept }].slice(-60);
+    }
+    this.show(view, {}, 0);
+  }
+
+  /** The screen before this one, just as you left it. */
+  back() {
+    const to = this.past.at(-1);
+    if (!to) return;
+    this.past = this.past.slice(0, -1);
+    this.show(to.view, to.kept, to.top);
+  }
+
+  /** Leave a screen that's finished or gone, so Back never leads to it. */
+  leave(view: View) {
+    if (this.past.at(-1)?.view.kind === view.kind) this.back();
+    else this.show(view, {}, 0);
+  }
+
+  /** Drop steps that no longer exist (all of them, without a test). */
+  forget(gone: (v: View) => boolean = () => true) {
+    this.past = this.past.filter((s) => !gone(s.view));
+  }
+
+  private show(view: View, kept: Kept, top: number) {
+    const turn = ++this.returning;
+    const main = document.getElementById("main");
+    this.kept = kept;
     this.view = view;
-    document.getElementById("main")?.focus({ preventScroll: true });
-    document.getElementById("main")?.scrollTo({ top: 0 });
+    main?.focus({ preventScroll: true });
+    main?.scrollTo({ top: 0 });
+    if (!main || !top) return;
+    // The photos arrive a moment later. Hold the place until they're there, or until you scroll.
+    const until = performance.now() + 4000;
+    let steady = 0;
+    const stop = () => { if (turn === this.returning) this.returning++; };
+    const signs = ["wheel", "pointerdown", "keydown"] as const;
+    for (const s of signs) window.addEventListener(s, stop, { once: true, capture: true });
+    const hold = () => {
+      if (turn !== this.returning || performance.now() > until || steady > 25) {
+        for (const s of signs) window.removeEventListener(s, stop, { capture: true });
+        return;
+      }
+      if (main.scrollHeight - main.clientHeight >= top - 1) steady++;
+      if (Math.abs(main.scrollTop - top) > 1) main.scrollTop = top;
+      requestAnimationFrame(hold);
+    };
+    requestAnimationFrame(hold);
   }
 
   async refresh() {

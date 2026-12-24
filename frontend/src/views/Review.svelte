@@ -11,6 +11,8 @@
   let index = $state(0);
   let loading = $state(true);
   const seen = new Set<number>();
+  /** The photo you had open, to find it again after Back. */
+  const kept = app.kept;
 
   $effect(() => {
     void app.version;
@@ -19,16 +21,19 @@
       .then((r) => {
         const fresh = r.images.filter((p) => !seen.has(p.id));
         for (const p of fresh) seen.add(p.id);
+        const first = !photos.length;
         photos.push(...fresh);
+        if (first && kept.photo) index = Math.max(0, photos.findIndex((p) => p.id === kept.photo));
         loading = false;
       })
       .catch((e) => { app.fail(e); loading = false; });
   });
+  $effect(() => { if (photos[index]) kept.photo = photos[index].id; });
 </script>
 
 {#if photos.length}
-  <Viewer bind:photos bind:index mode="review" title={t("Home")}
-          onclose={() => { if (photos.length) app.go({ kind: "home" }); }} />
+  <Viewer bind:photos bind:index mode="review" title={t("Back")}
+          onclose={() => { if (!photos.length) return; if (app.past.length) app.back(); else app.go({ kind: "home" }); }} />
 {:else if !loading}
   <Head title={app.summary?.total ? t("Everything is checked") : t("Nothing to check yet")} />
   <div class="empty">

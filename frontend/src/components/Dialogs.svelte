@@ -113,6 +113,7 @@
     <dt><kbd>T</kbd></dt><dd>{t("Show the text read from the photo")}</dd>
     <dt><kbd>+</kbd> <kbd>-</kbd> <kbd>0</kbd></dt><dd>{t("Zoom in, zoom out, fit, in a photo or the map (or scroll)")}</dd>
     <dt><kbd>F</kbd></dt><dd>{t("Full screen")}</dd>
+    <dt><kbd>Alt</kbd> <kbd>←</kbd></dt><dd>{t("Back to the screen before")}</dd>
     <dt><kbd>Esc</kbd></dt><dd>{t("Close the photo, or clear the selection")}</dd>
     <dt><kbd>Space</kbd></dt><dd>{t("Select a photo in a list (Shift+click for a range, Ctrl+A for all)")}</dd>
     <dt><kbd>/</kbd></dt><dd>{t("Search")}</dd>

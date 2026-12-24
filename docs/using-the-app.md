@@ -75,6 +75,15 @@ example because a Linux system lacks its libraries, LocalSort opens in your
 web browser instead, still only reachable from this computer. Start it from a
 terminal with `localsort app` (or `localsort app --browser`).
 
+### Going back
+
+**Back**, at the top left, returns to the screen you were on before, as you left it:
+the same place in the list, the same ticked photos, the same search. Alt+← and the
+back button on a mouse do the same. If a photo is open, they close it first.
+
+Quick check carries on with the group you had open, and **Previous group** returns to
+one you skipped.
+
 ## Review screen
 
 Check what LocalSort decided, and fix its mistakes:

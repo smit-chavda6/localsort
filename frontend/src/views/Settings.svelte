@@ -35,6 +35,7 @@
       t("Type the full path of a LocalSort library, or of a new folder to start one."), s.library ?? undefined);
     if (!path || !await run("library", { path })) return;
     app.go({ kind: "home" });
+    app.forget(); // those screens showed the other library
     await app.changed();
   }
   // ---- folders sorted before

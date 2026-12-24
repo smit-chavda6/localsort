@@ -44,8 +44,11 @@
   let loading = $state(true);
   let open = $state(false);
   let idx = $state(0);
-  let picked = $state<number[]>([]);
-  let shown = $state(150);
+  /** Coming back shows as many photos as before, with the same ones ticked. */
+  const kept = app.kept;
+  let picked = $state<number[]>(kept.picked ?? []);
+  let shown = $state(kept.shown ?? 150);
+  $effect(() => { kept.shown = shown; kept.picked = $state.snapshot(picked); });
   let busy = $state(false);
 
   const sortable = $derived(mode === "library" || mode === "person");

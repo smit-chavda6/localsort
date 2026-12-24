@@ -22,6 +22,13 @@
   let checked = $state(0);
   /** Photos already shown here: decided, set aside or waiting in `groups`. */
   const seen = new Set<number>();
+  /** Groups you skipped, the last one at the end. */
+  let skipped = $state<QuickGroup[]>([]);
+  // Coming back goes on where you were: skipped groups stay skipped, the open one is first again.
+  const kept = app.kept;
+  const here = kept.photo;
+  const wasOut = kept.out ?? [];
+  for (const id of kept.passed ?? []) seen.add(id);
 
   const group = $derived<QuickGroup | undefined>(groups[0]);
   const unsure = $derived(group?.category === app.summary?.review_folder);
@@ -38,12 +45,24 @@
       const r = await api<QuickGroups>("api/quick", { skip: [...seen] });
       const fresh = r.groups.filter((g) => !g.images.some((p) => seen.has(p.id)));
       for (const p of fresh.flatMap((g) => g.images)) seen.add(p.id);
+      if (loading && here) {
+        fresh.sort((a, b) => Number(b.images.some((p) => p.id === here)) - Number(a.images.some((p) => p.id === here)));
+        const ids = fresh[0]?.images.map((p) => p.id) ?? [];
+        if (!groups.length && ids.includes(here)) out = wasOut.filter((id) => ids.includes(id));
+      }
       groups.push(...fresh);
       more = r.total - r.groups.length;
     } catch (e) { app.fail(e); }
     asking = false;
     loading = false;
   }
+  $effect(() => {
+    if (!group) return;
+    kept.photo = group.images[0].id;
+    kept.out = $state.snapshot(out);
+    kept.passed = [...(kept.passed ?? []).filter((id) => !group.images.some((p) => p.id === id)), ...skipped.flatMap((g) => g.images.map((p) => p.id))]
+      .filter((id, i, all) => all.indexOf(id) === i);
+  });
   $effect(() => { void app.version; untrack(() => void fetchMore()); });
 
   function next() {
@@ -51,6 +70,18 @@
     out = [];
     if (!groups.length && more) loading = true;
     void fetchMore();
+  }
+  function skip() {
+    if (!group || busy) return;
+    skipped.push($state.snapshot(group) as QuickGroup);
+    next();
+  }
+  function unskip() {
+    const g = skipped.pop();
+    if (!g || busy) return;
+    kept.passed = kept.passed?.filter((id) => !g.images.some((p) => p.id === id));
+    groups.unshift(g);
+    out = [];
   }
   async function decide(category: string | null) {
     if (!group || busy || !ready) return;
@@ -110,7 +141,7 @@
     if (k === "enter" && !unsure && (t.tagName !== "BUTTON" || t.classList.contains("shot"))) void decide(null);
     else if (/^[1-9]$/.test(k) && choices[Number(k) - 1]) void decide(choices[Number(k) - 1].category);
     else if (k === "m") void other();
-    else if (k === "s") next();
+    else if (k === "s") skip();
     else return;
     e.preventDefault();
   }
@@ -147,7 +178,8 @@
         {/if}
       {/each}
       <button class="btn quiet" disabled={busy || !ready || !chosen.length} onclick={other}><Icon name="folder" size={18} /> {t("Another folder…")} <kbd>M</kbd></button>
-      <button class="btn quiet" disabled={busy} onclick={next}>{t("Skip")} <kbd>S</kbd></button>
+      <button class="btn quiet" disabled={busy} onclick={skip}>{t("Skip")} <kbd>S</kbd></button>
+      {#if skipped.length}<button class="btn quiet" disabled={busy} onclick={unskip}><Icon name="back" size={18} /> {t("Previous group")}</button>{/if}
     </div>
 
     <div class="photos" bind:this={area} bind:clientWidth={width} style:--h="{height}px">

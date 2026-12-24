@@ -23,7 +23,6 @@
   import Settings from "./views/Settings.svelte";
   import Setup from "./views/Setup.svelte";
   import Timeline from "./views/Timeline.svelte";
-  import Icon from "./components/Icon.svelte";
   import { label } from "./lib/actions";
   import { api, bytes, plural } from "./lib/api";
   import { mainOf } from "./lib/folders";
@@ -90,7 +89,7 @@
 </script>
 
 {#if setup}
-  {#if ready}<Setup ondone={async () => { await app.refresh(); setup = false; app.go({ kind: "home" }); }} />{/if}
+  {#if ready}<Setup ondone={async () => { await app.refresh(); setup = false; app.go({ kind: "home" }); app.forget(); }} />{/if}
 {:else if failed}
   <div class="failed"><h1>{t("LocalSort couldn't open your library")}</h1><p>{failed}</p><button class="btn primary" onclick={begin}>{t("Try again")}</button></div>
 {:else}
@@ -123,7 +122,6 @@
       {:else if v.kind === "timeline"}
         <Timeline />
       {:else if v.kind === "some" && loadSome}
-        <button class="btn link back" onclick={() => app.go({ kind: v.from })}><Icon name="back" size={16} /> {v.from === "map" ? t("Map") : v.from === "home" ? t("Home") : t("Timeline")}</button>
         {#key v.ids}
           <PhotoSet title={v.title} lede={v.lede} mode="library" load={loadSome} book fix={v.fix} by={v.month ? "day" : "auto"} />
         {/key}
@@ -193,7 +191,6 @@
      photos are sized to fit: bar, smaller photos, no bar, bigger photos, bar... */
   main { min-width: 0; height: 100vh; overflow-y: auto; scrollbar-gutter: stable; background: var(--sheet); outline: none; }
   .page { padding: var(--s4) var(--s6) var(--s7); }
-  .back { gap: var(--s1); margin-bottom: var(--s3); }
   .tools { margin-bottom: var(--s4); }
   .subs { display: flex; flex-wrap: wrap; gap: 6px; margin: calc(-1 * var(--s2)) 0 var(--s4); }
   .subs button { min-height: 34px; padding: 0 var(--s3); border: 0; border-radius: 8px; background: var(--sunk); }

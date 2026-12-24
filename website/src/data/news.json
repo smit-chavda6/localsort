@@ -1,4 +1,8 @@
 [
+  { "version": "0.21.0", "date": "2026-12-24", "title": "A Back button", "items": [
+    ["Back", "Return to the screen before, at the same place in the list. Alt+← and the mouse's back button work too."],
+    ["Quick check keeps its place", "Look at something else and carry on with the same group. You can also return to a group you skipped."]
+  ] },
   { "version": "0.20.0", "date": "2026-12-23", "title": "Your own folders, and safer sharing", "items": [
     ["Learn from old folders", "Show LocalSort folders you sorted years ago, and it files new photos that look like them your way."],
     ["Search in Hindi and Gujarati", "Type लाल गाड़ी or દરિયો and it shows what it looked for."],

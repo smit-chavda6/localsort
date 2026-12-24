@@ -786,4 +786,8 @@ export const hi: Record<string, string> = {
   "Choose a date first.": "पहले तारीख चुनें।",
   "That moves the date too far.": "इससे तारीख बहुत दूर चली जाती है।",
   "LocalSort blocks its own network connections. Your photos, folder names and the text read from them stay in your library folder. Only the buttons here that say Download or “Check for a new version” go online, for a program file or a version number, and never send your photos.": "LocalSort अपने नेटवर्क कनेक्शन खुद रोकता है। आपकी फ़ोटो, फ़ोल्डरों के नाम और उनसे पढ़ा गया टेक्स्ट आपकी लाइब्रेरी के फ़ोल्डर में ही रहते हैं। यहाँ सिर्फ़ डाउनलोड वाले और “नया वर्शन देखें” बटन इंटरनेट पर जाते हैं, किसी प्रोग्राम फ़ाइल या वर्शन नंबर के लिए, और वे आपकी फ़ोटो कभी नहीं भेजते।",
+  "Back": "वापस",
+  "Back to {place}": "{place} पर वापस",
+  "Back to the screen before": "पिछली स्क्रीन पर वापस",
+  "Previous group": "पिछला समूह",
 };

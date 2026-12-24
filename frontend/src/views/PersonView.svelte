@@ -32,7 +32,8 @@
     if (!yes) return;
     try {
       await api(`api/people/${id}/merge`, { into });
-      app.go({ kind: "person", id: into });
+      app.leave({ kind: "person", id: into });
+      app.forget((v) => v.kind === "person" && v.id === id);
       app.notify(t("Joined the two groups"));
       await app.changed();
     } catch (err) { app.fail(err); }

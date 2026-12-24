@@ -1,10 +1,12 @@
 <script lang="ts">
   import Icon from "./Icon.svelte";
   import Progress from "./Progress.svelte";
+  import { label } from "../lib/actions";
   import { chooseFolder } from "../lib/folderpick";
   import { t } from "../lib/i18n.svelte";
   import { shell } from "../lib/shell.svelte";
   import { app } from "../lib/state.svelte";
+  import type { View } from "../lib/types";
 
   let menu: HTMLDetailsElement | undefined = $state();
   async function sort(body: object = {}) {
@@ -30,7 +32,45 @@
   }
   $effect(() => { query = app.view.kind === "search" ? app.view.query : ""; });
 
+  // ---- back
+  function nameOf(v: View): string {
+    switch (v.kind) {
+      case "folder": return label(v.name);
+      case "some": return v.title;
+      case "search": return v.query ? `“${v.query}”` : t("Search");
+      case "todo": return t("To check");
+      case "quick": return t("Quick check");
+      case "all": return t("All photos");
+      case "favourites": return t("Favourites");
+      case "timeline": return t("Timeline");
+      case "trips": case "trip": return t("Trips");
+      case "map": return t("Map");
+      case "duplicates": return t("Duplicates");
+      case "best": return t("Best shot");
+      case "blurry": return t("Blurry");
+      case "ai": return t("Made with AI?");
+      case "trash": return t("Trash");
+      case "people": case "person": return t("Faces");
+      case "locked": return t("Locked folder");
+      case "settings": return t("Settings");
+      default: return t("Home");
+    }
+  }
+  const before = $derived(app.past.at(-1)?.view);
+  /** Alt+← and the mouse's own back button. An open photo closes first. */
+  function goBack() {
+    if (document.querySelector("dialog[open]")) return;
+    if (app.viewing) (document.activeElement ?? document.body).dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true, cancelable: true }));
+    else app.back();
+  }
+  function onmouse(e: MouseEvent) {
+    if (e.button !== 3) return;
+    e.preventDefault(); // a browser would leave LocalSort
+    if (e.type === "mouseup") goBack();
+  }
+
   function onkeydown(e: KeyboardEvent) {
+    if (e.key === "ArrowLeft" && e.altKey && !e.ctrlKey && !e.shiftKey) { e.preventDefault(); if (!e.repeat) goBack(); return; }
     const t = e.target as HTMLElement;
     if (["INPUT", "TEXTAREA", "SELECT"].includes(t.tagName) || app.viewing || document.querySelector("dialog[open]")) return;
     if (e.key === "/" || (e.key === "f" && (e.ctrlKey || e.metaKey))) { e.preventDefault(); input.focus(); input.select(); }
@@ -42,9 +82,11 @@
   }
 </script>
 
-<svelte:window {onkeydown} {onpointerdown} />
+<svelte:window {onkeydown} {onpointerdown} onmousedown={onmouse} onmouseup={onmouse} />
 
 <header class="bar" inert={app.viewing}>
+  <button class="btn quiet back" disabled={!before} onclick={() => app.back()}
+          title={before ? t("Back to {place}", { place: nameOf(before) }) + " (Alt+←)" : undefined}><Icon name="back" size={18} /> <span>{t("Back")}</span></button>
   <form role="search" {onsubmit}>
     <Icon name="search" />
     <label class="sr" for="search">{t("Search your photos")}</label>
@@ -72,7 +114,8 @@
 <style>
   .bar { position: sticky; top: 0; z-index: 10; display: flex; align-items: center; justify-content: space-between; gap: var(--s4);
          height: var(--bar-h); padding: 0 var(--s6); background: var(--sheet); }
-  form { position: relative; flex: 0 1 560px; }
+  .back { flex: none; min-height: 44px; padding: 0 var(--s4) 0 var(--s3); }
+  form { position: relative; flex: 0 1 560px; margin-right: auto; }
   form > :global(svg) { position: absolute; left: 13px; top: 12px; color: var(--dim); pointer-events: none; }
   form input { width: 100%; min-height: 44px; padding: 0 48px 0 42px; border-color: transparent; border-radius: 10px; }
   form input:hover { border-color: var(--line); }
@@ -88,5 +131,5 @@
   .menu button:hover:not(:disabled) { background: var(--sunk); }
   .menu button:disabled { opacity: 0.5; }
   .menu span { display: block; color: var(--dim); font-size: var(--t-sm); }
-  @media (max-width: 860px) { .bar { padding: 0 var(--s3); } }
+  @media (max-width: 860px) { .bar { gap: var(--s2); padding: 0 var(--s3); } .back { padding: 0 var(--s2); } .back span { display: none; } }
 </style>
