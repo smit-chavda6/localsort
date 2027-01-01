@@ -60,6 +60,8 @@ h3 { font-size: 1.5rem; line-height: 1.2; letter-spacing: -0.02em; }
 /* ---- the table */
 .intro { display: grid; grid-template-columns: 1.7fr 1fr; align-items: end; gap: 28px clamp(32px, 5vw, 90px); padding-block: clamp(18px, 3vw, 44px) clamp(26px, 3vw, 44px); }
 .get { display: flex; flex-wrap: wrap; align-items: center; gap: 12px 22px; margin-top: 20px; }
+.get .store { background: none; box-shadow: inset 0 0 0 2px var(--ink); color: var(--ink); } .get .store:hover { background: var(--ink); color: #fff; }
+.linux .get .store { display: none; }
 .get .lin { order: 2; padding-inline: 0; background: none; color: var(--ink); text-decoration: underline; }
 .linux .get .lin { order: 0; padding-inline: 22px; background: var(--ink); color: #fff; text-decoration: none; }
 .linux .get .win { order: 2; padding-inline: 0; background: none; color: var(--ink); text-decoration: underline; }
@@ -117,6 +119,8 @@ i.right { background: #1f6a2d; } i.wrong { background: #b3261e; } i.unsure { bac
 .systems { display: grid; grid-template-columns: 1fr 1fr; gap: 44px clamp(32px, 7vw, 120px); margin-top: 48px; }
 .systems .btn { margin: 18px 0 12px; padding: 18px 28px; background: #fff; color: var(--ink); font-size: 1.3125rem; }
 .systems .btn:hover { background: #ffe9ee; }
+.systems .win .btn { margin: 18px 12px 0 0; } .systems .win .line { margin-top: 12px; } .systems .win .line + p { margin-top: 14px; }
+.systems .line { background: none; color: #fff; } .systems .line:hover { background: #fff; color: var(--ink); }
 .systems .btn:focus-visible { outline-color: #fff; }
 .systems ol { margin-top: 20px; padding-left: 1.3em; }
 .systems li { max-width: 32em; margin-bottom: 8px; padding-left: 4px; }

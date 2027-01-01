@@ -5,7 +5,7 @@ import Bar from "../parts/Bar.astro";
 import pile from "../data/pile.json";
 import release from "../data/release.json";
 
-import { get } from "../data/download";
+import { get, store } from "../data/download";
 const tour = [
   { id: "home", tab: "Sort into folders", text: "Point LocalSort at your photos. It files them into 13 main folders with about 60 subfolders, and makes a new folder when a photo fits none of them.", alt: "LocalSort's home screen: photos in folders such as Nature, Art, Animals and Travel" },
   { id: "view", tab: "Fix its mistakes", text: "The three best folders are one click away. The more photos you check, the better it learns your own folders. Photos it can't place wait for you in Unsure.", alt: "A photo of a cat in a box, with the suggested folders beside it" },
@@ -57,6 +57,7 @@ const about = "LocalSort sorts your photos into folders on your own computer. No
             <p>LocalSort looks at each photo and files it in the right folder. The AI runs on your own computer, so your photos never leave it.</p>
             <p class="get">
               <a class="btn win" href={get(release.windows.file)}>Download for Windows</a>
+              <a class="btn store" href={store}>Get it from Microsoft Store</a>
               <a class="btn lin" href={get(release.linux.file)}>Download for Linux</a>
             </p>
           </div>
@@ -166,9 +167,10 @@ const about = "LocalSort sorts your photos into folders on your own computer. No
             <div class="win">
               <h3>Windows 10 and 11</h3>
               <a class="btn" href={get(release.windows.file)}>Download for Windows</a>
-              <p>{release.windows.mb} MB installer</p>
+              <a class="btn line" href={store}>Get it from Microsoft Store</a>
+              <p>The download is a {release.windows.mb} MB installer and always the newest version. The Store installs LocalSort without a warning and updates it for you, but can be a few versions behind.</p>
               <ol>
-                <li>Open the file you downloaded.</li>
+                <li>Open the file you downloaded. From the Store, just choose <b>Install</b> or <b>Get</b> and go to step 3.</li>
                 <li>Windows may warn that it doesn't know the publisher, because the installer isn't signed yet. Choose <b>More info</b>, then <b>Run anyway</b>. <a href="/help#blue">See it in pictures</a>.</li>
                 <li>Pick your photo folders and start sorting.</li>
               </ol>

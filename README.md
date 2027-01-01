@@ -7,7 +7,7 @@ LocalSort looks at each photo and files it: beaches with beaches, receipts with 
 <a href="https://github.com/smit-chavda6/localsort/releases/download/v0.21.2/LocalSort-Setup-0.21.2.exe"><img src="docs/images/windows.svg" alt="Download for Windows" height="50"></a>&nbsp;
 <a href="https://github.com/smit-chavda6/localsort/releases/download/v0.21.2/LocalSort-x86_64-0.21.2.AppImage"><img src="docs/images/linux.svg" alt="Download for Linux" height="50"></a>
 
-[Website](https://localsort.vercel.app) &nbsp; [Install help with pictures](https://localsort.vercel.app/help) &nbsp; [What's new](https://localsort.vercel.app/new)
+[Microsoft Store](https://apps.microsoft.com/detail/9P4W172DMLDB) &nbsp; [Website](https://localsort.vercel.app) &nbsp; [Install help with pictures](https://localsort.vercel.app/help) &nbsp; [What's new](https://localsort.vercel.app/new)
 
 <a href="https://localsort.vercel.app/#tour"><img src="docs/images/demo.webp" alt="LocalSort sorting 209 photos from one folder into 18 folders, then showing the Animals folder" width="100%"></a>
 
@@ -59,6 +59,8 @@ Your own photos may do better or worse. One key fixes a photo, and LocalSort lea
 ## Install
 
 **Windows 10 and 11:** open the installer you downloaded, `LocalSort-Setup-<version>.exe`. If Windows says it protected your PC, choose **More info**, then **Run anyway**: the installer isn't signed yet. [See it in pictures](https://localsort.vercel.app/help#blue)
+
+Or get it from the [Microsoft Store](https://apps.microsoft.com/detail/9P4W172DMLDB): no warning, and it updates by itself, but it can be a few versions behind.
 
 **Linux:** allow the AppImage to run as a program in its properties, then double-click it.
 

@@ -1,7 +1,7 @@
 ---
 import Page from "../parts/Page.astro";
 import release from "../data/release.json";
-import { get } from "../data/download";
+import { get, store } from "../data/download";
 ---
 <Page title="Install and start LocalSort: help with pictures" about="Install LocalSort on Windows or Linux step by step, get past the “Windows protected your PC” message, and sort your first photos." path="/help">
   <main class="wrap page help" id="main">
@@ -10,6 +10,7 @@ import { get } from "../data/download";
     <p class="jump"><a href="#windows">Windows</a><a href="#linux">Linux</a><a href="#first">First photos</a><a href="#stuck">Something's wrong</a></p>
 
     <h2 id="windows">Windows 10 and 11</h2>
+    <p>The shortest way is the <a href={store}>Microsoft Store</a>: choose <b>Install</b> or <b>Get</b>, and there are no warnings to click through. It can be a few versions behind. For the newest version, use the installer:</p>
     <ol class="steps">
       <li>
         <div>
@@ -114,8 +115,8 @@ import { get } from "../data/download";
 
     <h2 id="stuck">Something's wrong</h2>
     <div class="faq">
-      <details><summary>There's no “Run anyway” button</summary><p>On a work or school computer, the person who manages it may have turned it off. Some Windows 11 computers have Smart App Control, which blocks apps it doesn't know and has no button to allow just one. LocalSort can't be installed there until it's signed or in the Microsoft Store.</p></details>
-      <details><summary>How do I know the download is the real one?</summary><p>Get it only from this website or <a href={`${release.repo}/releases`}>GitHub</a>. To be sure the file wasn't changed, compare its SHA-256 with the one for <a href={get(release.windows.file + ".sha256")}>Windows</a> or <a href={get(release.linux.file + ".sha256")}>Linux</a>.</p></details>
+      <details><summary>There's no “Run anyway” button</summary><p>On a work or school computer, the person who manages it may have turned it off. Some Windows 11 computers have Smart App Control, which blocks apps it doesn't know and has no button to allow just one. Get LocalSort from the <a href={store}>Microsoft Store</a> instead, unless the Store is turned off too.</p></details>
+      <details><summary>How do I know the download is the real one?</summary><p>Get it only from this website, the <a href={store}>Microsoft Store</a> or <a href={`${release.repo}/releases`}>GitHub</a>. To be sure the file wasn't changed, compare its SHA-256 with the one for <a href={get(release.windows.file + ".sha256")}>Windows</a> or <a href={get(release.linux.file + ".sha256")}>Linux</a>.</p></details>
       <details><summary>How do I update it?</summary><p>From version 0.20.0, open Settings and press <b>Check for a new version</b>. If there is one, download it and install it over the old one. Your library and settings stay. LocalSort never checks by itself.</p></details>
       <details><summary>The shortcut still shows the old logo</summary><p>Windows keeps old icons for a while. Delete the shortcut, find LocalSort in the Start menu, choose <b>Open file location</b>, then right-click it and choose <b>Send to, Desktop</b>. Restarting the computer can help too.</p></details>
       <details><summary>Where are my photos now?</summary><p>In the library folder you chose, in normal folders you can open in Explorer or Files. Settings shows where it is and has a button that opens it.</p></details>
